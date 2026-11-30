@@ -44,7 +44,7 @@ patch(GP,
 """,
 """    if-eqz v0, :cond_1
 
-    const/16 v0, 0xb
+    const/16 v0, 0xc
 
     goto :goto_0
 
@@ -89,9 +89,18 @@ patch(GP,
     :cond_ac4_3
     const/16 v0, 0xa
 
-    if-ne p1, v0, :cond_8
+    if-ne p1, v0, :cond_ac4_4
 
     const/16 v0, 0xd
+
+    return v0
+
+    :cond_ac4_4
+    const/16 v0, 0xb
+
+    if-ne p1, v0, :cond_8
+
+    const/16 v0, 0xe
 
     return v0
 """)
@@ -162,6 +171,21 @@ patch(GP,
     return-object p1
 
     :cond_ac4L3
+    const/16 v0, 0xe
+
+    if-ne p1, v0, :cond_ac4L4
+
+    const-string p1, "Unlock Uplay rewards"
+
+    const-string v0, "\\u041e\\u0442\\u043a\\u0440\\u044b\\u0442\\u044c \\u043d\\u0430\\u0433\\u0440\\u0430\\u0434\\u044b Uplay"
+
+    invoke-virtual {p0, p1, v0}, Lorg/nxnative/android/Gamepad;->tr(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object p1
+
+    return-object p1
+
+    :cond_ac4L4
     .line 465
     const/4 v0, 0x5
 """)
@@ -232,6 +256,21 @@ patch(GP,
     return-object p1
 
     :cond_ac4V3
+    const/16 v0, 0xe
+
+    if-ne p1, v0, :cond_ac4V4
+
+    invoke-virtual {p0}, Lorg/nxnative/android/Gamepad;->getContext()Landroid/content/Context;
+
+    move-result-object v0
+
+    invoke-static {v0}, Lorg/nxnative/android/Ac4Mods;->uplayRewardsValue(Landroid/content/Context;)Ljava/lang/String;
+
+    move-result-object p1
+
+    return-object p1
+
+    :cond_ac4V4
     .line 474
     const/4 v0, 0x5
 """)
@@ -276,6 +315,15 @@ patch(GP,
     goto :goto_0
 
     :cond_ac4A3
+    const/16 v0, 0xe
+
+    if-ne p1, v0, :cond_ac4A4
+
+    invoke-static {p0}, Lorg/nxnative/android/Ac4Mods;->chooseUplayRewards(Lorg/nxnative/android/Gamepad;)V
+
+    goto :goto_0
+
+    :cond_ac4A4
     .line 546
     const/4 v1, 0x0
 """)
@@ -405,5 +453,61 @@ patch(GS,
 
     invoke-static {p0}, Lorg/nxnative/android/Ac4Mods;->applyEnv(Landroid/content/Context;)V
 """)
+
+# 11. Uplay reward unlock: launch param /gamerewardsPurchased:0 -> pref-driven
+patch(GS,
+"""    move-result-object v3
+
+    const-string v4, " /gamerewardsPurchased:0"
+
+    invoke-virtual {v3, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;""",
+"""    move-result-object v3
+
+    invoke-static {p0}, Lorg/nxnative/android/GameStart;->uplayRewardsPurchased(Landroid/content/Context;)Ljava/lang/String;
+
+    move-result-object v4
+
+    invoke-virtual {v3, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;""")
+
+with open(GS, encoding="utf-8") as f:
+    _gs = f.read()
+_anchor = ".method private applyBlackFlagLanguages()V"
+if "uplayRewardsPurchased(Landroid/content/Context;)Ljava/lang/String;" not in _gs:
+    _helper = '''.method private static uplayRewardsPurchased(Landroid/content/Context;)Ljava/lang/String;
+    .locals 3
+
+    const-string v0, "game"
+
+    const/4 v1, 0x0
+
+    invoke-virtual {p0, v0, v1}, Landroid/content/Context;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
+
+    move-result-object v0
+
+    const-string v1, "unlock_uplay_rewards"
+
+    const/4 v2, 0x0
+
+    invoke-interface {v0, v1, v2}, Landroid/content/SharedPreferences;->getBoolean(Ljava/lang/String;Z)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_uplay_on
+
+    const-string v0, " /gamerewardsPurchased:65535"
+
+    return-object v0
+
+    :cond_uplay_on
+    const-string v0, " /gamerewardsPurchased:0"
+
+    return-object v0
+.end method
+
+'''
+    _gs = _gs.replace(_anchor, _helper + _anchor, 1)
+    with open(GS, "w", encoding="utf-8") as f:
+        f.write(_gs)
+    print("ok: uplay launch-param helper")
 
 print("ALL PATCHES APPLIED")

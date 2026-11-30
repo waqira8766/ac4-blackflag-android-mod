@@ -91,32 +91,34 @@ assert d[:4] == b"dex\n", "bad dex magic"
 print("merged dex ok:", len(d), "bytes")
 EOF
 
-echo "== 6. native libraries (NDK)"
-"$NDK_CC" -shared -fPIC -O2 -Wall -o build/libs/libcheatmenu.so native/cheatmenu.c -llog
-"$NDK_CC" -shared -fPIC -O2 -Wall -o build/libs/libturniphal.so native/turniphal.c -llog -ldl
+echo "== 6. native libraries (NDK — 16KB ELF page alignment + SONAME)"
+# Android 15+/16 devices with 16KB pages reject APKs whose ELF LOAD segments are
+# 4KB-aligned; -Wl,-z,common-page-size keeps segments contiguous.
+# -Wl,-soname matches the port's own libraries (verified present in all stock .so files).
+"$NDK_CC" -shared -fPIC -O2 -Wall -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,-soname,libcheatmenu.so -o build/libs/libcheatmenu.so native/cheatmenu.c -llog
+"$NDK_CC" -shared -fPIC -O2 -Wall -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,-soname,libturniphal.so -o build/libs/libturniphal.so native/turniphal.c -llog -ldl
 
-echo "== 7. assemble the APK in place (everything else stays byte-identical)"
-cp original.apk build/mod.apk
-cp build/merged/classes.dex build/classes.dex
-( cd build && zip -q mod.apk classes.dex )
-mkdir -p build/lib/arm64-v8a
-cp build/libs/libcheatmenu.so build/libs/libturniphal.so build/lib/arm64-v8a/
-( cd build && zip -q mod.apk lib/arm64-v8a/libcheatmenu.so lib/arm64-v8a/libturniphal.so )
+echo "== 7. assemble the APK cleanly (raw-copy, zero Info-ZIP extras, valid 0xd935 alignment)"
+# tools/pack_apk.py copies every untouched original entry byte-for-byte (spv.zip stays
+# identical), writes a proper 0xd935 alignment TLV for STORED entries, drops the old
+# META-INF signature, and appends the new files with clean 2024 DOS timestamps.
 if [ "$BUNDLE_DRIVER" = 1 ]; then
-  mkdir -p "build/assets/game/turnip"
-  cp "$TURNIP_ZIP" "build/assets/game/turnip/$(basename "$TURNIP_ZIP")"
-  ( cd build && zip -q mod.apk "assets/game/turnip/$(basename "$TURNIP_ZIP")" )
+  python3 tools/pack_apk.py original.apk build/aligned.apk build/merged/classes.dex \
+    build/libs/libcheatmenu.so build/libs/libturniphal.so "$TURNIP_ZIP"
+else
+  python3 tools/pack_apk.py original.apk build/aligned.apk build/merged/classes.dex \
+    build/libs/libcheatmenu.so build/libs/libturniphal.so
 fi
+"$ZIPALIGN" -c -p 4 build/aligned.apk >/dev/null
 
-echo "== 8. zipalign + sign (v1+v2+v3; key generated locally, never committed)"
+echo "== 8. sign (v1+v2+v3, RSA-2048, cert start 2024 so it is never future-dated)"
 KS=ac4-mod.keystore
 if [ ! -f "$KS" ]; then
-  keytool -genkeypair -keystore "$KS" -alias ac4mod -keyalg RSA -keysize 4096 \
-    -validity 10000 -storepass "$AC4KS_PASS" -keypass "$AC4KS_PASS" \
+  keytool -genkeypair -keystore "$KS" -alias ac4mod -keyalg RSA -keysize 2048 -sigalg SHA256withRSA \
+    -startdate "2024/01/01 00:00:00" -validity 10000 -storepass "$AC4KS_PASS" -keypass "$AC4KS_PASS" \
     -dname "CN=AC4 Offline Mod, OU=Local, O=Local, L=Local, ST=Local, C=IN" >/dev/null 2>&1
   echo "generated $KS (passphrase from AC4KS_PASS; keep it — updates must be signed with the same key)"
 fi
-"$ZIPALIGN" -f 4 build/mod.apk build/aligned.apk
 "$APKSIGNER" sign --ks "$KS" --ks-pass "pass:$AC4KS_PASS" --key-pass "pass:$AC4KS_PASS" \
   --min-sdk-version 24 --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
   --out AC4-BlackFlag-mod-signed.apk build/aligned.apk

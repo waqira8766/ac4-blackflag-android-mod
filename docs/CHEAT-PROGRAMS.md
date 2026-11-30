@@ -51,6 +51,17 @@ runtime-initialized, so the chains are walked at runtime, never assumed).
   to the Android port, so the engine rejects that region rather than writing to a wrong
   address.
 
+## Uplay reward unlock (launch parameter, verified)
+
+The port starts the game with a command line that includes `/gamerewardsPurchased:0`. The engine's
+own format strings show the parameter is a **16-bit mask** (`/gamerewardsPurchased:%hu`, strings at
+`0x374D5E3`, `0x374D637`, `0x374D61E` in `main.patched.bin`), so `65535` means "all Uplay rewards
+purchased".
+
+The **Unlock Uplay rewards** toggle rewrites that parameter in the launch file the port already
+generates (`black-flag-launch-<lang>-en.bin`). No game code is modified and no save is touched;
+turning the toggle off restores `/gamerewardsPurchased:0` on the next start.
+
 ## File format for `AC4_CHEATS_FILE`
 
 Standard Atmosphere-style lines; every cheat becomes one row with the `[name]` text:

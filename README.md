@@ -19,6 +19,7 @@ port APK, exactly as documented below.
 | **Cheats** | Individual toggles, Enable/Disable-All, persistent preferences, live apply/fail counters, and a **Status** dialog that explicitly separates *implemented / pending / unsupported* |
 | **Frame rate** | 60 fps (ported 60-fps patch) · 30 fps · the game's own step · **40 fps (experimental)** · Uncapped (host profiling mode) |
 | **Performance profile** | Sustained 40 · 540p (Adreno 710) · Performance 60 · 720p · Battery 30 · 480p · Sharpness 60 · 1080p |
+| **Unlock Uplay rewards** | Marks every Uplay "purchased" reward as owned through the port's own launch parameter (`/gamerewardsPurchased:65535`): Uplay-club outfits, weapons and ship cosmetics. Applies on the next full game start. |
 | Render quality | **360p / 480p / 540p / 600p** / 720p / 900p / 1080p (via `DM_OPMODE` + `DM_RENDER_SCALE`) |
 | Overlay | FPS counter now also shows the actual render resolution, e.g. `40 fps · 540p` |
 
@@ -50,6 +51,19 @@ that:
 
 Present-timing frame pacing auto-enables only when the driver reports
 `VK_GOOGLE_display_timing` — nothing is forced past the host's own capability detection.
+
+### Deliberately **not** implemented (and why)
+
+Commonly requested, but not safe to ship without device-verified evidence:
+
+| Requested | Why not |
+|---|---|
+| All upgrades cost 0 | Upgrade cost is enforced by guest code (instruction level), not by a memory value. The engine only writes data; patching code needs a runtime code hook, which this project deliberately avoids. |
+| Story at N% completion | Sequence/progression flags live in save data. Forging them desynchronises mission triggers, cutscenes and checkpoints. |
+| Unlock all weapons/outfits/equipment (non-Uplay) | Progression-gated save-data edits carry the same corruption risk. |
+
+The one unlock that is a supported, engine-negotiated path — the Uplay reward mask — is exposed as
+a toggle. Everything else above risks save corruption on first use, so it stays off the menu.
 
 ### What is deliberately untouched
 
