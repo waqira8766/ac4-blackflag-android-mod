@@ -1,0 +1,28 @@
+# secrets / signing
+*.keystore
+*.jks
+*.idsig
+.env*
+*.env
+
+# build inputs & outputs (never redistribute game/driver binaries)
+*.apk
+turnip/
+uploads/
+original.apk
+
+# toolchain (fetched by tools/setup.sh, not committed)
+*.jar
+tools/bt
+tools/ndk/
+tools/ghidra*/
+tools/android.jar
+ghidra_proj/
+
+# working dirs & intermediates
+work/
+verify/
+jadxout/
+build/
+*.dex
+*.so.tmp

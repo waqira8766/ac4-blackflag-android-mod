@@ -1,0 +1,140 @@
+# AC4 Black Flag — Android Port Mod (offline cheat menu & performance profiles)
+
+An offline, single-player cheat menu, selectable render resolutions, frame-rate options and
+Turnip HAL driver support for the Android port of **Assassin's Creed IV: Black Flag**
+(DroidPlay/NXNative port, title `010044700DEB0000`, main build `85F5D5AB6187F602`).
+
+This repository contains **only the mod's own code and patch tooling**. It ships no game
+files, no ported APK and no GPU driver binaries — you apply it to **your own copy** of the
+port APK, exactly as documented below.
+
+---
+
+## Features
+
+### In-game menu (added to the port's existing pause/gamepad menu)
+
+| Row | What it does |
+|---|---|
+| **Cheats** | Individual toggles, Enable/Disable-All, persistent preferences, live apply/fail counters, and a **Status** dialog that explicitly separates *implemented / pending / unsupported* |
+| **Frame rate** | 60 fps (ported 60-fps patch) · 30 fps · the game's own step · **40 fps (experimental)** · Uncapped (host profiling mode) |
+| **Performance profile** | Sustained 40 · 540p (Adreno 710) · Performance 60 · 720p · Battery 30 · 480p · Sharpness 60 · 1080p |
+| Render quality | **360p / 480p / 540p / 600p** / 720p / 900p / 1080p (via `DM_OPMODE` + `DM_RENDER_SCALE`) |
+| Overlay | FPS counter now also shows the actual render resolution, e.g. `40 fps · 540p` |
+
+### Cheat status (honest, as of v1.0.0)
+
+| Status | Items |
+|---|---|
+| **Implemented** — verified Atmosphere-format programs for this exact build; on-device confirmation pending | Unlimited health · max health bar · underwater breath · Jackdaw invincibility · unlimited Reales (value-configurable) · speed up |
+| **Pending device probe** — no offsets shipped (nothing is guessed); verified codes can be added at runtime via `AC4_CHEATS_FILE` | Bullets, darts, smoke bombs, consumables · wood/metal/cloth/sugar/rum · crew, cannonballs, mortars, heavy shot · instant reload |
+| **Unsupported** — would require runtime code hooks or save-data edits; not implemented | No fall damage · one-hit kills · invisibility · wanted-level disable · unlock-all |
+
+Additional verified Atmosphere programs are loaded at runtime from a plain text file (the
+standard Atmosphere cheat format) pointed to by the `AC4_CHEATS_FILE` environment variable —
+no rebuild needed.
+
+### Turnip HAL driver support
+
+Some Mesa Turnip builds for Adreno 710/720/722 are packaged as Android **Vulkan HAL modules**
+(they export only `HMI`, not `vkGetInstanceProcAddr`). The port's adrenotools path expects the
+classic format, so those drivers silently fail. This mod adds `libturniphal.so`, a ~9 KB shim
+that:
+
+* exports `vkGetInstanceProcAddr` / `vkCreateInstance` / `vkEnumerateInstanceExtensionProperties`,
+* loads the real HAL driver through a memfd copy (app storage is noexec),
+* resolves `HMI → methods(+0x18) → open("vk") → device +0x88` (all offsets statically verified
+  against the driver binary — see `docs/ARCHITECTURE.md`),
+* leaves the driver itself **unmodified**, and leaves the port's stock-driver choice, crash
+  fallback and thermal protections fully intact.
+
+Present-timing frame pacing auto-enables only when the driver reports
+`VK_GOOGLE_display_timing` — nothing is forced past the host's own capability detection.
+
+### What is deliberately untouched
+
+ROMFS data, the patched game image (`main.patched.bin`), the host runtime libraries, the
+manifest, resources, the save system, touch controls, the licensing check and all mission logic
+are **byte-identical** to the original APK. Cheats are memory writes that happen only while a
+toggle is on; with everything off the game behaves exactly as before.
+
+---
+
+## Build
+
+Requirements: JDK 17+, Android SDK build-tools 34 (`d8`, `apksigner`, `zipalign`) and platform
+`android.jar` (34), Android NDK r27c (or newer), apktool 2.9.3, Python 3.
+
+```bash
+# 1. Put YOUR copy of the port APK here as original.apk (never redistributed by this repo)
+#    and, optionally, a Turnip HAL driver zip at turnip/Turnip-710-720-722-v4.7.zip.
+
+# 2. One-time deps (edit to your environment):
+#    tools/setup.sh   — or install apktool / build-tools / android.jar / NDK yourself
+
+# 3. Decode (smali only — resources and assets are left untouched):
+java -jar apktool.jar d --no-res --no-assets original.apk -o work
+
+# 4. Apply the ten surgical smali patches (each patch asserts its anchor exactly once):
+python3 patches/patch_smali.py
+
+# 5. Build and sign (keystore passphrase comes from the AC4KS_PASS environment variable;
+#    nothing secret is stored in this repository):
+export AC4KS_PASS="choose-your-own-passphrase"
+bash tools/build.sh
+```
+
+Output: `AC4-BlackFlag-mod-signed.apk` — only `classes.dex` plus three added files differ from
+the input APK (see *Verification* below).
+
+### Recommended driver pairing (Snapdragon 7s Gen 2 / Adreno 710)
+
+The *Sustained 40 · 540p* profile pairs well with a current Mesa Turnip build. After installing
+the bundled driver (if you packaged one), fully restart the game. The stock ("system") driver
+remains selectable at any time from the port's own **Vulkan driver** menu row, and the host's
+per-driver crash fallback keeps working.
+
+---
+
+## Verification method (all static; no device needed to reproduce)
+
+```bash
+# entry-by-entry comparison with the original APK
+python3 tools/verify_apk.py original.apk AC4-BlackFlag-mod-signed.apk
+
+# re-disassemble the result and confirm the hooks
+java -jar apktool.jar d --no-res --no-assets AC4-BlackFlag-mod-signed.apk -o verify
+grep -n "Ac4Mods\|Cheats;->open" verify/smali/org/nxnative/android/*.smali
+```
+
+Expected diff vs the original: `classes.dex` changed; `META-INF/MANIFEST.MF` regenerated by the
+signer; old signature files removed; **added**: `lib/arm64-v8a/libcheatmenu.so`,
+`lib/arm64-v8a/libturniphal.so`, `assets/game/turnip/…zip`, new signature files. Everything
+else — including `assets/game/spv.zip` and `assets/game/code/main.patched.bin` — must hash
+identically.
+
+See `docs/ARCHITECTURE.md` for the full reverse-engineering write-up (host environment
+variables, the FPS/render state block at `main+0x5AB0000`, the driver loading chain, and the
+HAL device layout) and `docs/CHEAT-PROGRAMS.md` for the verified cheat programs and the
+verification evidence.
+
+## Documentation
+
+* [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the port works and where the mod hooks in
+* [docs/CHEAT-PROGRAMS.md](docs/CHEAT-PROGRAMS.md) — verified programs, formats and anchors
+* [docs/DEVICE-TESTING.md](docs/DEVICE-TESTING.md) — device test checklist and log reading
+* [docs/RU.md](docs/RU.md) — краткая инструкция на русском
+
+## Responsible use
+
+* **Offline single-player only.** Never use with online services, leaderboards or multiplayer.
+* Use only with your own, legally obtained copy of the game.
+* This project hosts no copyrighted game data and no third-party driver binaries.
+* The cheat menu is a personal-use trainer; the game remains the property of its publisher,
+  and the port of its author. Credits for the original Atmosphere cheat programs go to their
+  original authors (Patjenova, Retroboy and others — see docs).
+
+## License
+
+MIT for this repository's own code (`native/`, `java/`, `patches/`, `tools/`). It does not
+cover the game, the port, or any third-party driver.
