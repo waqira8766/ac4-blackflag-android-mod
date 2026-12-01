@@ -5,11 +5,12 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.os.SystemClock;
 import android.content.SharedPreferences;
+import android.text.InputType;
 
 import android.graphics.Typeface;
 import android.text.method.ScrollingMovementMethod;
-import android.view.Gravity;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -45,6 +46,7 @@ public final class Cheats {
 
     static native String nativeInit();
     static native int nativeCount();
+    static native String nativeId(int i);
     static native String nativeInfo(int i);
     static native void nativeSet(int i, boolean on);
     static native void nativeValue(int i, long v);
@@ -63,7 +65,7 @@ public final class Cheats {
             "Unlock all weapons/outfits/upgrades (save-data edit)"};
 
     static final long[] MONEY_PRESETS = {999999999L, 1000000L, 500000L};
-    static final long[] SPEED_PRESETS = {0x40800000L, 0x40000000L, 0x41000000L}; // 4.0f, 2.0f, 8.0f
+    static final float[] SPEED_PRESETS = {4.0f, 2.0f, 8.0f}; // published default 4.0f
 
     private Cheats() {
     }
@@ -78,7 +80,7 @@ public final class Cheats {
 
     /* ---------------- boot arming ---------------- */
 
-    /** Applies persisted toggles once the guest module is mapped. */
+    /** Applies persisted toggles once the guest module is mapped and the worker runs. */
     static void arm(final Context c) {
         if (!libLoaded) {
             try { Diag.log(c, "[Cheats] lib not loaded: " + libError + "\n"); } catch (Throwable ignored) { }
@@ -91,7 +93,9 @@ public final class Cheats {
                     try {
                         String s = nativeInit();
                         lastStatus = s;
-                        if (s != null && s.contains("ready")) {
+                        // "armed" is only returned once the guest module is mapped
+                        // AND the apply worker thread is running.
+                        if (s != null && s.contains("armed")) {
                             restore(c);
                             Diag.log(c, "[Cheats] armed: " + s + "\n");
                             return;
@@ -135,87 +139,60 @@ public final class Cheats {
         String status = nativeInit();
         lastStatus = status;
         final List<String> names = new ArrayList<>();
+        final List<String> ids = new ArrayList<>();
         final boolean[] checked = new boolean[64];
-        final boolean[] verified = new boolean[64];
         int n = nativeCount();
-        int moneyIdx = -1, speedIdx = -1;
         for (int i = 0; i < n && i < 64; i++) {
             String info = nativeInfo(i);
             String[] p = info != null ? info.split("\t", -1) : new String[0];
             String name = p.length > 0 ? p[0] : ("cheat " + i);
             boolean vf = p.length > 1 && "1".equals(p[1]);
-            names.add((vf ? "\u2713 " : "\u2022 ") + name);
-            verified[i] = vf;
-            if ("money".equals(idOf(i))) moneyIdx = i;
-            if ("speed".equals(idOf(i))) speedIdx = i;
+            names.add((vf ? "✓ " : "• ") + name);
+            String id = nativeId(i);
+            ids.add(id != null ? id : ("x" + i));
             checked[i] = prefs(c).getBoolean("c" + i, false);
         }
-        final int moneyIdxF = moneyIdx, speedIdxF = speedIdx;
         String[] items = names.toArray(new String[0]);
+        final String[] idsF = ids.toArray(new String[0]);
         final int nF = n;
 
-        LinearLayout box = new LinearLayout(c);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (c.getResources().getDisplayMetrics().density * 16);
-        box.setPadding(pad, pad / 2, pad, 0);
-
-        TextView stat = new TextView(c);
-        stat.setText(status == null ? "" : status);
-        stat.setTextSize(12);
-        stat.setTypeface(Typeface.MONOSPACE);
-        box.addView(stat);
-
-        final AlertDialog[] dlg = new AlertDialog[1];
-        AlertDialog.Builder b = new AlertDialog.Builder(c)
-                .setTitle(ru(c) ? "Читы \u00b7 AC4 Black Flag" : "Cheats \u00b7 AC4 Black Flag")
+        final boolean ru = ru(c);
+        new AlertDialog.Builder(c)
+                .setTitle(ru ? "Читы · AC4 Black Flag" : "Cheats · AC4 Black Flag")
                 .setMultiChoiceItems(items, checked, new DialogInterface.OnMultiChoiceClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which, boolean isChecked) {
-                        toggle(c, which, isChecked);
+                        toggle(c, which, idsF[which], isChecked);
                     }
                 })
-                .setPositiveButton(ru(c) ? "Закрыть" : "Close", null)
-                .setNeutralButton(ru(c) ? "Статус" : "Status", new DialogInterface.OnClickListener() {
+                .setPositiveButton(ru ? "Закрыть" : "Close", null)
+                .setNeutralButton(ru ? "Значения / статус" : "Values / status", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         d.dismiss();
-                        status(g, nF);
+                        valuesMenu(g, idsF, nF);
                     }
-                });
-        final boolean ru = ru(c);
-        b.setNegativeButton(ru ? "Все: вкл/выкл" : "Enable/Disable all", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface d, int w) {
-                d.dismiss();
-                all(g, nF);
-            }
-        });
-        dlg[0] = b.create();
-        dlg[0].show();
+                })
+                .setNegativeButton(ru ? "Все: вкл/выкл" : "Enable/Disable all", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        d.dismiss();
+                        all(g, idsF, nF);
+                    }
+                })
+                .show();
     }
 
-    static String idOf(int i) {
-        switch (i) {
-            case 0: return "health";
-            case 1: return "max_health";
-            case 2: return "air";
-            case 3: return "ship";
-            case 4: return "money";
-            case 5: return "speed";
-            default: return "x" + i;
-        }
-    }
-
-    static void toggle(Context c, int i, boolean on) {
+    static void toggle(Context c, int i, String id, boolean on) {
         try {
             nativeSet(i, on);
             prefs(c).edit().putBoolean("c" + i, on).apply();
-            // value presets for configurable cheats
             if (on) {
                 long v = prefs(c).getLong("v" + i, Long.MIN_VALUE);
-                if (v == Long.MIN_VALUE) {
-                    if ("money".equals(idOf(i))) nativeValue(i, 0x3B9AC9FFL);
-                    if ("speed".equals(idOf(i))) nativeValue(i, 0x40800000L);
+                if (v == Long.MIN_VALUE) v = defaultValue(id);
+                if (v != Long.MIN_VALUE) {
+                    nativeValue(i, v);
+                    prefs(c).edit().putLong("v" + i, v).apply();
                 }
             }
         } catch (Throwable t) {
@@ -223,15 +200,28 @@ public final class Cheats {
         }
     }
 
-    static void all(Gamepad g, final int n, boolean on) {
-        Context c = g.getContext();
+    static long defaultValue(String id) {
+        if ("money".equals(id)) return 0x3B9AC9FFL;      // 999999999
+        if ("speed".equals(id)) return 0x40800000L;      // 4.0f
+        return Long.MIN_VALUE;
+    }
+
+    static void all(Gamepad g, String[] ids, final int n) {
+        final Context c = g.getContext();
+        boolean anyOn = false;
+        for (int i = 0; i < n; i++) anyOn |= prefs(c).getBoolean("c" + i, false);
+        boolean on = !anyOn;
         for (int i = 0; i < n; i++) {
             try {
                 nativeSet(i, on);
                 prefs(c).edit().putBoolean("c" + i, on).apply();
                 if (on) {
-                    if ("money".equals(idOf(i))) nativeValue(i, 0x3B9AC9FFL);
-                    if ("speed".equals(idOf(i))) nativeValue(i, 0x40800000L);
+                    long v = prefs(c).getLong("v" + i, Long.MIN_VALUE);
+                    if (v == Long.MIN_VALUE) v = defaultValue(ids[i]);
+                    if (v != Long.MIN_VALUE) {
+                        nativeValue(i, v);
+                        prefs(c).edit().putLong("v" + i, v).apply();
+                    }
                 }
             } catch (Throwable ignored) {
             }
@@ -241,12 +231,150 @@ public final class Cheats {
                 Toast.LENGTH_SHORT).show();
     }
 
-    static void all(Gamepad g, int n) {
-        final Gamepad gg = g;
-        Context c = g.getContext();
-        boolean anyOn = false;
-        for (int i = 0; i < n; i++) anyOn |= prefs(c).getBoolean("c" + i, false);
-        all(g, n, !anyOn);
+    /* ---------------- configurable values ---------------- */
+
+    /** Lists the configurable (fixed_value) cheats plus status/probe entries. */
+    static void valuesMenu(final Gamepad g, final String[] ids, final int n) {
+        final Context c = g.getContext();
+        final boolean ru = ru(c);
+        final List<String> labels = new ArrayList<>();
+        final List<Integer> idx = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            String info = nativeInfo(i);
+            String[] p = info != null ? info.split("\t", -1) : new String[0];
+            boolean fixed = p.length > 2 && "1".equals(p[2]);
+            if (!fixed) continue;
+            String name = p.length > 0 ? p[0] : ids[i];
+            long cur = prefs(c).getLong("v" + i, Long.MIN_VALUE);
+            if (cur == Long.MIN_VALUE) cur = defaultValue(ids[i]);
+            labels.add(name + "  —  " + formatValue(ids[i], cur));
+            idx.add(i);
+        }
+        labels.add(ru ? "Статус и диагностика" : "Status & diagnostics");
+        idx.add(-1);
+        labels.add(ru ? "Сырой пробник адресов" : "Raw address probe");
+        idx.add(-2);
+        new AlertDialog.Builder(c)
+                .setTitle(ru ? "Значения читов" : "Cheat values")
+                .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        d.dismiss();
+                        int i = idx.get(which);
+                        if (i == -1) status(g, n);
+                        else if (i == -2) probe(g);
+                        else chooseValue(g, i, ids[i]);
+                    }
+                })
+                .setNegativeButton(ru ? "Назад" : "Back", null)
+                .show();
+    }
+
+    static String formatValue(String id, long v) {
+        if ("speed".equals(id)) {
+            float f = Float.intBitsToFloat((int) v);
+            return f + "× (0x" + Integer.toHexString((int) v) + ")";
+        }
+        return String.valueOf(v);
+    }
+
+    /** Preset list + custom entry for a configurable cheat. */
+    static void chooseValue(final Gamepad g, final int i, final String id) {
+        final Context c = g.getContext();
+        final boolean ru = ru(c);
+        final boolean isSpeed = "speed".equals(id);
+        final long[] presets = isSpeed ? null : MONEY_PRESETS;
+        final float[] fpresets = isSpeed ? SPEED_PRESETS : null;
+        int count = (isSpeed ? fpresets.length : presets.length) + 1; // + custom
+        String[] labels = new String[count];
+        final long[] vals = new long[count];
+        for (int k = 0; k < count - 1; k++) {
+            if (isSpeed) {
+                vals[k] = Float.floatToRawIntBits(fpresets[k]) & 0xFFFFFFFFL;
+                labels[k] = fpresets[k] + "× (0x" + Integer.toHexString((int) vals[k]) + ")";
+            } else {
+                vals[k] = presets[k];
+                labels[k] = String.valueOf(presets[k]);
+            }
+        }
+        labels[count - 1] = ru ? "Свое значение…" : "Custom…";
+        vals[count - 1] = Long.MIN_VALUE;
+        long cur = prefs(c).getLong("v" + i, Long.MIN_VALUE);
+        if (cur == Long.MIN_VALUE) cur = defaultValue(id);
+        int sel = 0;
+        for (int k = 0; k < count - 1; k++) if (vals[k] == cur) sel = k;
+        new AlertDialog.Builder(c)
+                .setTitle((ru ? "Значение: " : "Value: ") + id)
+                .setSingleChoiceItems(labels, sel, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        d.dismiss();
+                        if (vals[which] == Long.MIN_VALUE) {
+                            customValue(g, i, id, isSpeed);
+                        } else {
+                            applyValue(g, c, i, vals[which]);
+                        }
+                    }
+                })
+                .setNegativeButton(ru ? "Отмена" : "Cancel", null)
+                .show();
+    }
+
+    static void customValue(final Gamepad g, final int i, final String id, final boolean isSpeed) {
+        final Context c = g.getContext();
+        final boolean ru = ru(c);
+        final EditText et = new EditText(c);
+        et.setInputType(isSpeed ? InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL
+                               : InputType.TYPE_CLASS_NUMBER);
+        long cur = prefs(c).getLong("v" + i, Long.MIN_VALUE);
+        if (cur == Long.MIN_VALUE) cur = defaultValue(id);
+        et.setText(isSpeed ? String.valueOf(Float.intBitsToFloat((int) cur)) : String.valueOf(cur));
+        et.setSelection(et.getText().length());
+        int pad = (int) (c.getResources().getDisplayMetrics().density * 20);
+        et.setPadding(pad, pad / 2, pad, pad / 2);
+        new AlertDialog.Builder(c)
+                .setTitle((ru ? "Свое значение — " : "Custom value — ") + id
+                        + (isSpeed ? (ru ? " (множитель скорости, напр. 4.0)" : " (speed multiplier, e.g. 4.0)")
+                                   : (ru ? " (Риалы, целое)" : " (Reales, integer)")))
+                .setView(et)
+                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        try {
+                            String s = et.getText().toString().trim();
+                            long v = isSpeed
+                                    ? (Float.floatToRawIntBits(Float.parseFloat(s)) & 0xFFFFFFFFL)
+                                    : Long.parseLong(s);
+                            applyValue(g, c, i, v);
+                        } catch (Throwable t) {
+                            Toast.makeText(c, ru ? "Неверное значение" : "Invalid value",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .setNegativeButton(ru ? "Отмена" : "Cancel", null)
+                .show();
+    }
+
+    static void applyValue(Gamepad g, Context c, int i, long v) {
+        try {
+            nativeValue(i, v);
+            prefs(c).edit().putLong("v" + i, v).apply();
+            Diag.log(c, "[Cheats] cheat " + i + " value -> " + v + "\n");
+        } catch (Throwable t) {
+            try { Diag.log(c, "[Cheats] value failed: " + t + "\n"); } catch (Throwable ignored) { }
+        }
+        Toast.makeText(c, formatValueSafe(i, v), Toast.LENGTH_SHORT).show();
+        g.invalidate();
+    }
+
+    static String formatValueSafe(int i, long v) {
+        try {
+            String id = nativeId(i);
+            return formatValue(id != null ? id : "", v);
+        } catch (Throwable t) {
+            return String.valueOf(v);
+        }
     }
 
     /** Combined status report: implemented (with live stats), pending, unsupported. */
@@ -262,18 +390,18 @@ public final class Cheats {
             String name = p.length > 0 ? p[0] : ("cheat " + i);
             String applied = p.length > 3 ? p[3] : "0";
             String failed = p.length > 4 ? p[4] : "0";
-            sb.append("  \u2713 ").append(name)
+            sb.append("  ✓ ").append(name)
               .append(ru ? " — применений: " : " — applied: ").append(applied)
               .append(ru ? ", ошибок: " : ", failed: ").append(failed).append('\n');
         }
         sb.append('\n').append(ru
                 ? "ОЖИДАЕТ ПРОВЕРКИ НА УСТРОЙСТВЕ (смещения не поставляются — добавь проверенные коды через AC4_CHEATS_FILE):\n"
                 : "PENDING ON-DEVICE PROBE (no offsets shipped — add verified codes via AC4_CHEATS_FILE):\n");
-        for (String s : PENDING_EN) sb.append("  \u25cb ").append(s).append('\n');
+        for (String s : PENDING_EN) sb.append("  ○ ").append(s).append('\n');
         sb.append('\n').append(ru
-                ? "НЕ ПОДЕРЖИВАЕТСЯ (требуется код-хук или правка сохранений — не реализовано):\n"
+                ? "НЕ ПОДДЕРЖИВАЕТСЯ (требуется код-хук или правка сохранений — не реализовано):\n"
                 : "UNSUPPORTED (needs a runtime code hook or save edit — not implemented):\n");
-        for (String s : UNSUPPORTED_EN) sb.append("  \u2717 ").append(s).append('\n');
+        for (String s : UNSUPPORTED_EN) sb.append("  ✗ ").append(s).append('\n');
         String s;
         try {
             s = nativeProbe();

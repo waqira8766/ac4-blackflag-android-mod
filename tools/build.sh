@@ -49,9 +49,20 @@ EOF
 cat > build/stubs/org/nxnative/android/Gamepad.java <<'EOF'
 package org.nxnative.android;
 public class Gamepad {
+    public int menuSel;
     public android.content.Context getContext() { return null; }
     public void invalidate() {}
     public String tr(String en, String ru) { return en; }
+    public float menuUnit() { return 1f; }
+    public float u() { return 1f; }
+    public float menuCx() { return 0f; }
+    public float menuCy() { return 0f; }
+    public android.graphics.RectF menuBox() { return null; }
+    public android.graphics.RectF menuRow(int i) { return null; }
+    public int menuN() { return 0; }
+    public String menuLabel(int i) { return null; }
+    public String menuValue(int i) { return null; }
+    public void label(android.graphics.Canvas c, String s, float x, float y, float size, boolean center) {}
 }
 EOF
 cat > build/stubs/org/nxnative/android/Diag.java <<'EOF'
@@ -66,17 +77,19 @@ echo "== 2. decode original.apk (smali only; resources/assets untouched)"
 grep -q "Ac4Mods" work/smali/org/nxnative/android/Gamepad.smali 2>/dev/null \
   && { echo "ERROR: work/ already patched — start from a fresh decode"; exit 1; }
 
-echo "== 3. apply the ten asserted smali patches"
+echo "== 3. apply the asserted smali patches (stage 1 + stage 2: premium menu, GPU rows)"
 python3 patches/patch_smali.py
+python3 patches/patch_smali2.py
 
 echo "== 4. compile + dex the new classes"
 javac -source 1.8 -target 1.8 -nowarn -classpath "$ANDROID_JAR" \
   -d build/classes \
   build/stubs/org/nxnative/android/*.java \
-  java/org/nxnative/android/Ac4Mods.java java/org/nxnative/android/Cheats.java
+  java/org/nxnative/android/Ac4Mods.java java/org/nxnative/android/Cheats.java java/org/nxnative/android/MenuUI.java
 "$D8" --release --min-api 29 --lib "$ANDROID_JAR" --classpath build/classes \
   --output build/dex/ \
-  build/classes/org/nxnative/android/Ac4Mods*.class build/classes/org/nxnative/android/Cheats*.class
+  build/classes/org/nxnative/android/Ac4Mods*.class build/classes/org/nxnative/android/Cheats*.class \
+  build/classes/org/nxnative/android/MenuUI*.class
 
 echo "== 5. assemble patched smali tree and merge the dexes"
 java -jar "$APKTOOL_JAR" b work -o build/edited.apk >/dev/null

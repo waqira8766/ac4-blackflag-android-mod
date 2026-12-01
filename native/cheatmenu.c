@@ -394,8 +394,11 @@ static void init_once(void) {
     load_builtin();
     load_cheats_file();
     find_module_base();
+    /* NOTE: no "ready"/"armed" wording while the guest module is unmapped —
+       Java's arm() loop keys on "armed" and must keep retrying until the
+       worker thread is actually running. */
     snprintf(g_status, sizeof(g_status),
-             "engine ready; guest base %s (%d cheats: %d verified built-in)",
+             "engine loaded; guest base %s (%d cheats: %d verified built-in)",
              g_module_base ? "found" : "not mapped yet", g_ncheats,
              (g_ncheats >= 6) ? 6 : g_ncheats);
     LOGI("%s", g_status);
@@ -406,12 +409,23 @@ static jstring JNI_init(JNIEnv *env, jclass cls) {
     pthread_once(&g_once, init_once);
     if (g_module_base == 0) find_module_base();
     if (g_module_base == 0)
-        return (*env)->NewStringUTF(env, "guest module not mapped yet — start the game world first");
+        return (*env)->NewStringUTF(env, "engine loaded; guest module not mapped yet — start the game world first");
     if (!g_run) {
         g_run = 1;
         pthread_create(&g_thr, NULL, worker, NULL);
     }
+    snprintf(g_status, sizeof(g_status),
+             "armed; guest base 0x%llx (%d cheats: %d verified built-in)",
+             (unsigned long long)g_module_base, g_ncheats,
+             (g_ncheats >= 6) ? 6 : g_ncheats);
     return (*env)->NewStringUTF(env, g_status);
+}
+
+static jstring JNI_id(JNIEnv *env, jclass cls, jint idx) {
+    (void)cls;
+    pthread_once(&g_once, init_once);
+    if (idx < 0 || idx >= g_ncheats) return NULL;
+    return (*env)->NewStringUTF(env, g_cheats[idx].id);
 }
 
 static jint JNI_count(JNIEnv *env, jclass cls) {
@@ -485,6 +499,7 @@ static void JNI_term(JNIEnv *env, jclass cls) {
 static const JNINativeMethod kM[] = {
     {"nativeInit",  "()Ljava/lang/String;",              (void *)JNI_init},
     {"nativeCount", "()I",                                (void *)JNI_count},
+    {"nativeId",    "(I)Ljava/lang/String;",              (void *)JNI_id},
     {"nativeInfo",  "(I)Ljava/lang/String;",              (void *)JNI_info},
     {"nativeSet",   "(IZ)V",                              (void *)JNI_set},
     {"nativeValue", "(IJ)V",                              (void *)JNI_value},

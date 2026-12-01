@@ -32,6 +32,8 @@ public final class Ac4Mods {
     static final String PREF_RENDER_QUALITY = "render_quality";
     static final String PREF_FRAME_RATE = "frame_rate";
     static final String PREF_ADPF = "adpf_off";
+    static final String PREF_THERMAL_OFF = "thermal_off";
+    static final String PREF_ADPF_THERMAL_KEEP = "adpf_thermal_keep";
     static final String PREF_BUNDLED_TURNIP = "bundled_turnip";
     static final String PREF_PROFILES = "profile_hint";
 
@@ -171,12 +173,21 @@ public final class Ac4Mods {
             } else {
                 Os.setenv("DM_FPS_TARGET", "60", true);
             }
-            if (prefs(c).getBoolean(PREF_ADPF, false)) {
-                Os.setenv("DM_VK_ADPF", "0", true); // opt-out only; default stays on
-            }
-            // Thermal cap (DM_VK_THERMAL) and present-timing auto-detection are
-            // deliberately untouched.
-            Diag.log(c, "[Perf] frame_rate=" + f + " adpf=" + (prefs(c).getBoolean(PREF_ADPF, false) ? "off" : "on (default)") + "\n");
+            // Verified host semantics (libdmhost strings): DM_VK_ADPF=0 turns the
+            // ADPF performance-hint session off (default on); DM_VK_THERMAL=0 keeps
+            // the frame step's thermal cap off (default on); DM_VK_ADPF_THERMAL=0
+            // keeps the hint session alive during thermal states (default: it closes).
+            // All are opt-outs — stock behavior is preserved unless the user disables.
+            boolean adpfOff = prefs(c).getBoolean(PREF_ADPF, false);
+            boolean thermalOff = prefs(c).getBoolean(PREF_THERMAL_OFF, false);
+            boolean adpfThermalKeep = prefs(c).getBoolean(PREF_ADPF_THERMAL_KEEP, false);
+            if (adpfOff) Os.setenv("DM_VK_ADPF", "0", true);
+            if (thermalOff) Os.setenv("DM_VK_THERMAL", "0", true);
+            if (adpfThermalKeep) Os.setenv("DM_VK_ADPF_THERMAL", "0", true);
+            // Present-timing auto-detection (VK_GOOGLE_display_timing) stays untouched.
+            Diag.log(c, "[Perf] frame_rate=" + f + " adpf=" + (adpfOff ? "off" : "on (default)")
+                    + " thermal=" + (thermalOff ? "off (user opt-out)" : "on (default)")
+                    + " adpf_thermal_keep=" + adpfThermalKeep + "\n");
         } catch (Throwable t) {
             try { Diag.log(c, "[Perf] applyEnv failed: " + t + "\n"); } catch (Throwable ignored) { }
         }
@@ -257,6 +268,133 @@ public final class Ac4Mods {
         prefs(c).edit().remove(PREF_BUNDLED_TURNIP).apply();
     }
 
+    /* ---------------- Uplay rewards unlock ---------------- */
+
+    static final String PREF_UPLAY_UNLOCK = "unlock_uplay_rewards";
+
+    static boolean uplayUnlocked(Context c) {
+        return prefs(c).getBoolean(PREF_UPLAY_UNLOCK, false);
+    }
+
+    /** Short value for the menu row. */
+    static String uplayRewardsValue(Context c) {
+        if (uplayUnlocked(c)) return ru(c) ? "Вкл." : "On";
+        return ru(c) ? "Выкл." : "Off";
+    }
+
+    /**
+     * The port launches the game with /gamerewardsPurchased:0, which tells the
+     * engine that no Uplay "Bought" rewards were purchased. Its own format
+     * strings accept a 16-bit mask, so 65535 marks every reward as owned — this
+     * is the port's supported unlock path for the Uplay-exclusive outfits,
+     * weapons and ship cosmetics. Applies at the next full game start.
+     */
+    static void chooseUplayRewards(final Gamepad g) {
+        final Context c = g.getContext();
+        final boolean on = uplayUnlocked(c);
+        String title = ru(c) ? "Награды Uplay (Clothing, weapons, ship)" : "Uplay rewards (outfits, weapons, ship)";
+        String msg = ru(c)
+                ? "Открыть все награды Uplay (клубные костюмы/оружие/оформление корабля)?\n\nПрименяется при следующем полном запуске игры. Это не «Unlock All» — обычные награды, требующие прохождения, остаются как есть."
+                : "Unlock every Uplay reward (club outfits, weapons, ship cosmetics)?\n\nApplies on the next full game start. This is not 'Unlock All' — progression rewards that need story still behave normally.";
+        new AlertDialog.Builder(c)
+                .setTitle(title)
+                .setMessage(msg)
+                .setPositiveButton(on ? (ru(c) ? "Выключить" : "Turn off") : (ru(c) ? "Включить" : "Turn on"),
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int w) {
+                                d.dismiss();
+                                prefs(c).edit().putBoolean(PREF_UPLAY_UNLOCK, !on).apply();
+                                toast(g, ru(c) ? "Готово. Полный перезапуск игры, чтобы применить."
+                                        : "Applied at the next full game restart.");
+                                g.invalidate();
+                            }
+                        })
+                .setNegativeButton(ru(c) ? "Отмена" : "Cancel", null)
+                .show();
+    }
+
+    /* ---------------- Adreno 710 GPU knobs (menu rows 15/16/17) ---------------- */
+
+    static boolean adpfOff(Context c) {
+        return prefs(c).getBoolean(PREF_ADPF, false);
+    }
+
+    static boolean thermalOff(Context c) {
+        return prefs(c).getBoolean(PREF_THERMAL_OFF, false);
+    }
+
+    static boolean adpfThermalKeep(Context c) {
+        return prefs(c).getBoolean(PREF_ADPF_THERMAL_KEEP, false);
+    }
+
+    static String onOff(Context c, boolean on) {
+        if (on) return ru(c) ? "Вкл." : "On";
+        return ru(c) ? "Выкл." : "Off";
+    }
+
+    static String adpfValue(Context c) {
+        // default = host default (hint session on)
+        return onOff(c, !adpfOff(c));
+    }
+
+    static String thermalValue(Context c) {
+        // default = host default (thermal cap on); off is a user opt-out
+        return thermalOff(c) ? (ru(c) ? "Выкл. (риск)" : "Off (risk)") : onOff(c, true);
+    }
+
+    static String adpfThermalValue(Context c) {
+        return onOff(c, adpfThermalKeep(c));
+    }
+
+    static void chooseAdpf(final Gamepad g) {
+        toggleRow(g, PREF_ADPF, adpfOff(g.getContext()),
+                ru(g.getContext()) ? "Подсказки производительности (ADPF)"
+                                   : "ADPF performance hints",
+                ru(g.getContext())
+                        ? "Включены по умолчанию: хост объявляет кадру дедлайн через ADPF (Snapdragon). Выключить, только если видишь артефакты."
+                        : "On by default: the host reports each frame's deadline via ADPF (Snapdragon). Turn off only if you see artifacts.");
+    }
+
+    static void chooseThermal(final Gamepad g) {
+        toggleRow(g, PREF_THERMAL_OFF, thermalOff(g.getContext()),
+                ru(g.getContext()) ? "Тепловая защита" : "Thermal guard",
+                ru(g.getContext())
+                        ? "По умолчанию включена: при перегреве шаг кадра ограничивается. Выключение снимает защиту — следи за температурой (Adreno 710 на планшете)."
+                        : "On by default: the frame step is capped when the device overheats. Turning it off removes that protection — watch temperatures (Adreno 710 tablet).");
+    }
+
+    static void chooseAdpfThermal(final Gamepad g) {
+        toggleRow(g, PREF_ADPF_THERMAL_KEEP, adpfThermalKeep(g.getContext()),
+                ru(g.getContext()) ? "ADPF-boost при перегреве" : "ADPF boost during thermal",
+                ru(g.getContext())
+                        ? "По умолчанию при перегреве сессия подсказок ADPF закрывается. Включение держит boost активным и в thermal-состоянии — может усилить троттлинг."
+                        : "By default the ADPF hint session closes during thermal states. Enabling keeps the boost active then too — may worsen throttling.");
+    }
+
+    private static void toggleRow(final Gamepad g, final String key, final boolean cur,
+                                  String title, String msg) {
+        final Context c = g.getContext();
+        final boolean ru = ru(c);
+        new AlertDialog.Builder(c)
+                .setTitle(title)
+                .setMessage(msg + "\n\n" + (ru ? "Сейчас: " : "Current: ") + (cur ? (ru ? "выкл." : "off") : (ru ? "вкл." : "on"))
+                        + (ru ? ". Применяется при следующем полном запуске игры." : ". Applies at the next full game start."))
+                .setPositiveButton(cur ? (ru ? "Включить" : "Turn on") : (ru ? "Выключить" : "Turn off"),
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int w) {
+                                d.dismiss();
+                                prefs(c).edit().putBoolean(key, !cur).apply();
+                                toast(g, ru ? "Готово. Полный перезапуск игры, чтобы применить."
+                                             : "Applied at the next full game restart.");
+                                g.invalidate();
+                            }
+                        })
+                .setNegativeButton(ru ? "Отмена" : "Cancel", null)
+                .show();
+    }
+
     /* ---------------- overlay label ---------------- */
 
     static String fpsLabel(Context c, double fps) {
@@ -328,12 +466,12 @@ public final class Ac4Mods {
     static void chooseProfile(final Gamepad g) {
         final Context c = g.getContext();
         final String[] names = ru(c) ? new String[]{
-                "Sustained 40 \u00b7 540p (Adreno 710)", "Performance 60 \u00b7 720p",
+                "Sustained 40 \u00b7 540p (Adreno 710)", "Balanced 60 \u00b7 540p", "Performance 60 \u00b7 720p",
                 "Battery 30 \u00b7 480p", "Sharpness 60 \u00b7 1080p (docked)"}
                 : new String[]{
-                "Sustained 40 \u00b7 540p (Adreno 710)", "Performance 60 \u00b7 720p",
+                "Sustained 40 \u00b7 540p (Adreno 710)", "Balanced 60 \u00b7 540p", "Performance 60 \u00b7 720p",
                 "Battery 30 \u00b7 480p", "Sharpness 60 \u00b7 1080p (docked)"};
-        final String[][] kv = {{"540", "40exp"}, {"720", "60"}, {"480", "30"}, {"1080", "60"}};
+        final String[][] kv = {{"540", "40exp"}, {"540", "60"}, {"720", "60"}, {"480", "30"}, {"1080", "60"}};
         new AlertDialog.Builder(c)
                 .setTitle(ru(c) ? "Профиль производительности" : "Performance profile")
                 .setItems(names, new DialogInterface.OnClickListener() {

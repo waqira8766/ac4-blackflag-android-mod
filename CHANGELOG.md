@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.2.0] — 2026-12-01
+### Fixed
+- Cheat engine arming: the status string contained "ready" even while the guest module
+  was unmapped, so persisted cheats were restored but the apply thread never started
+  until the menu was opened manually. The engine now reports "armed" only when the
+  worker is running; the Java side retries until then.
+- Configurable cheat values (Reales amount, speed multiplier) were defined but had no UI
+  and were never persisted. New "Values / status" dialog with presets + custom input,
+  persisted and applied live. Cheat ids are now read from the engine (nativeId) instead
+  of hardcoded list positions.
+
+### Changed
+- The in-game port menu is redrawn with a premium interface (MenuUI): gradient panel with
+  gold accents, header, row highlight, separators, ringed close button. Touch geometry is
+  unchanged (same menuBox/menuRow helpers), so hit-testing is pixel-aligned.
+- Three new GPU rows for Adreno 710 (all host-verified, opt-out only, stock defaults
+  preserved): ADPF perf hints (DM_VK_ADPF), Thermal guard (DM_VK_THERMAL), ADPF boost in
+  thermal (DM_VK_ADPF_THERMAL). Performance profiles now include Balanced 60 · 540p.
+
 ## [1.0.0] — 2026-11-30
 First public release of the mod kit for the Android port of **Assassin's Creed IV: Black Flag**
 (DroidPlay port, title `010044700DEB0000`, main build `85F5D5AB6187F602`).
