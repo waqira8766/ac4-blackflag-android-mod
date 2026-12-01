@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""Surgical smali patcher for the AC4 mod. Every edit asserts its anchor
-exactly once; the script fails loudly otherwise.
+"""Consolidated v1.3.0 smali patcher for a FRESH apktool decode of original.apk.
 
-Usage: python3 patches/patch_smali.py [work_dir]
-       (default work_dir = ./work, an apktool --no-res --no-assets decode)
+Every edit asserts its exact stock anchor once and fails loudly otherwise.
+Removes the interactive cheat menu completely, keeps stock port settings +
+Frame rate & Performance profile rows, upgrades menuDraw with a stock-renderer
+fallback, and enables /gamerewardsPurchased:65535 permanently.
 """
 import os
 import sys
 
-BASE = os.environ.get(
-    "AC4_SMALI_DIR",
-    os.path.join(sys.argv[1] if len(sys.argv) > 1 else "work",
-                 "smali", "org", "nxnative", "android")) + "/"
-GP = BASE + "Gamepad.smali"
-GS = BASE + "GameStart.smali"
+BASE = os.environ.get("AC4_SMALI_DIR", "work/smali/org/nxnative/android")
+GP = os.path.join(BASE, "Gamepad.smali")
+GS = os.path.join(BASE, "GameStart.smali")
 
 
 def patch(path, old, new, count=1):
@@ -21,17 +19,33 @@ def patch(path, old, new, count=1):
         s = f.read()
     n = s.count(old)
     if n != count:
-        print("ANCHOR FAIL in %s: found %d of:\n%s" % (path, n, old[:200]))
+        print("ANCHOR FAIL in %s: found %d of:\n%s" % (path, n, old[:220]))
         sys.exit(1)
-    s = s.replace(old, new, count)
     with open(path, "w", encoding="utf-8") as f:
-        f.write(s)
-    print("ok:", old.split("\n")[0][:60], "->")
+        f.write(s.replace(old, new, count))
+    print("ok:", old.split("\n")[0][:60])
+
+
+def replace_method(path, header, new_method):
+    with open(path, "r", encoding="utf-8") as f:
+        s = f.read()
+    i = s.find(header)
+    if i < 0:
+        print("HEADER FAIL:", header)
+        sys.exit(1)
+    j = s.find("\n.end method", i)
+    if j < 0:
+        print("END FAIL:", header)
+        sys.exit(1)
+    j += len("\n.end method")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(s[:i] + new_method + s[j:])
+    print("ok: replace_method", header.splitlines()[0])
 
 
 # ---------- Gamepad.smali ----------
 
-# 1. menuN: Black Flag row count 8 -> 11
+# 1. menuN: Black Flag rows 8 -> 10 (stock 8 + Frame rate + Performance profile)
 patch(GP,
 """    if-eqz v0, :cond_1
 
@@ -44,7 +58,7 @@ patch(GP,
 """,
 """    if-eqz v0, :cond_1
 
-    const/16 v0, 0xc
+    const/16 v0, 0xa
 
     goto :goto_0
 
@@ -52,7 +66,7 @@ patch(GP,
     const/4 v0, 0x5
 """)
 
-# 2. menuId: add 8->11, 9->12, 10->13 in the Black Flag branch
+# 2. menuId: add row 8 -> id 11 (Frame rate), row 9 -> id 13 (Performance profile)
 patch(GP,
 """    :cond_5
     const/4 v0, 0x7
@@ -80,32 +94,14 @@ patch(GP,
     :cond_ac4_2
     const/16 v0, 0x9
 
-    if-ne p1, v0, :cond_ac4_3
-
-    const/16 v0, 0xc
-
-    return v0
-
-    :cond_ac4_3
-    const/16 v0, 0xa
-
-    if-ne p1, v0, :cond_ac4_4
+    if-ne p1, v0, :cond_8
 
     const/16 v0, 0xd
 
     return v0
-
-    :cond_ac4_4
-    const/16 v0, 0xb
-
-    if-ne p1, v0, :cond_8
-
-    const/16 v0, 0xe
-
-    return v0
 """)
 
-# 3. menuLabel: new rows 11/12/13
+# 3. menuLabel: labels for ids 11 & 13
 patch(GP,
 """.method menuLabel(I)Ljava/lang/String;
     .locals 1
@@ -141,24 +137,9 @@ patch(GP,
     return-object p1
 
     :cond_ac4L1
-    const/16 v0, 0xc
-
-    if-ne p1, v0, :cond_ac4L2
-
-    const-string p1, "Cheats"
-
-    const-string v0, "\\u0427\\u0438\\u0442\\u044b"
-
-    invoke-virtual {p0, p1, v0}, Lorg/nxnative/android/Gamepad;->tr(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object p1
-
-    return-object p1
-
-    :cond_ac4L2
     const/16 v0, 0xd
 
-    if-ne p1, v0, :cond_ac4L3
+    if-ne p1, v0, :cond_ac4L2
 
     const-string p1, "Performance profile"
 
@@ -170,27 +151,12 @@ patch(GP,
 
     return-object p1
 
-    :cond_ac4L3
-    const/16 v0, 0xe
-
-    if-ne p1, v0, :cond_ac4L4
-
-    const-string p1, "Unlock Uplay rewards"
-
-    const-string v0, "\\u041e\\u0442\\u043a\\u0440\\u044b\\u0442\\u044c \\u043d\\u0430\\u0433\\u0440\\u0430\\u0434\\u044b Uplay"
-
-    invoke-virtual {p0, p1, v0}, Lorg/nxnative/android/Gamepad;->tr(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object p1
-
-    return-object p1
-
-    :cond_ac4L4
+    :cond_ac4L2
     .line 465
     const/4 v0, 0x5
 """)
 
-# 4. menuValue: new values for 11/12/13
+# 4. menuValue: values for ids 11 & 13
 patch(GP,
 """.method menuValue(I)Ljava/lang/String;
     .locals 1
@@ -226,24 +192,9 @@ patch(GP,
     return-object p1
 
     :cond_ac4V1
-    const/16 v0, 0xc
-
-    if-ne p1, v0, :cond_ac4V2
-
-    const-string p1, "Open"
-
-    const-string v0, "\\u041e\\u0442\\u043a\\u0440\\u044b\\u0442\\u044c"
-
-    invoke-virtual {p0, p1, v0}, Lorg/nxnative/android/Gamepad;->tr(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object p1
-
-    return-object p1
-
-    :cond_ac4V2
     const/16 v0, 0xd
 
-    if-ne p1, v0, :cond_ac4V3
+    if-ne p1, v0, :cond_ac4V2
 
     invoke-virtual {p0}, Lorg/nxnative/android/Gamepad;->getContext()Landroid/content/Context;
 
@@ -255,27 +206,12 @@ patch(GP,
 
     return-object p1
 
-    :cond_ac4V3
-    const/16 v0, 0xe
-
-    if-ne p1, v0, :cond_ac4V4
-
-    invoke-virtual {p0}, Lorg/nxnative/android/Gamepad;->getContext()Landroid/content/Context;
-
-    move-result-object v0
-
-    invoke-static {v0}, Lorg/nxnative/android/Ac4Mods;->uplayRewardsValue(Landroid/content/Context;)Ljava/lang/String;
-
-    move-result-object p1
-
-    return-object p1
-
-    :cond_ac4V4
+    :cond_ac4V2
     .line 474
     const/4 v0, 0x5
 """)
 
-# 5. menuAct: actions for 11/12/13
+# 5. menuAct: actions for ids 11 & 13
 patch(GP,
 """    const/4 v0, 0x3
 
@@ -297,33 +233,15 @@ patch(GP,
     goto :goto_0
 
     :cond_ac4A1
-    const/16 v0, 0xc
-
-    if-ne p1, v0, :cond_ac4A2
-
-    invoke-static {p0}, Lorg/nxnative/android/Cheats;->open(Lorg/nxnative/android/Gamepad;)V
-
-    goto :goto_0
-
-    :cond_ac4A2
     const/16 v0, 0xd
 
-    if-ne p1, v0, :cond_ac4A3
+    if-ne p1, v0, :cond_ac4A2
 
     invoke-static {p0}, Lorg/nxnative/android/Ac4Mods;->chooseProfile(Lorg/nxnative/android/Gamepad;)V
 
     goto :goto_0
 
-    :cond_ac4A3
-    const/16 v0, 0xe
-
-    if-ne p1, v0, :cond_ac4A4
-
-    invoke-static {p0}, Lorg/nxnative/android/Ac4Mods;->chooseUplayRewards(Lorg/nxnative/android/Gamepad;)V
-
-    goto :goto_0
-
-    :cond_ac4A4
+    :cond_ac4A2
     .line 546
     const/4 v1, 0x0
 """)
@@ -391,22 +309,7 @@ patch(GP,
     move-result-object v4
 """)
 
-# 7. chooseRenderQuality: delegate to Ac4Mods (full body swap)
-def replace_method(path, header, new_method):
-    with open(path, "r", encoding="utf-8") as f:
-        s = f.read()
-    i = s.find(header)
-    if i < 0:
-        print("HEADER FAIL:", header); sys.exit(1)
-    j = s.find("\n.end method", i)
-    if j < 0:
-        print("END FAIL:", header); sys.exit(1)
-    j += len("\n.end method")
-    s = s[:i] + new_method + s[j:]
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(s)
-    print("ok: replace_method", header.splitlines()[0])
-
+# 7. chooseRenderQuality: delegate to Ac4Mods (extended 360p-1080p list)
 replace_method(GP, ".method chooseRenderQuality()V",
 """.method chooseRenderQuality()V
     .locals 1
@@ -416,9 +319,43 @@ replace_method(GP, ".method chooseRenderQuality()V",
     return-void
 .end method""")
 
+# 8. menuDraw: keep verbatim stock copy as menuDrawStock, dispatch via defensive MenuUI.draw
+with open(GP, "r", encoding="utf-8") as f:
+    gp_s = f.read()
+hdr = ".method menuDraw(Landroid/graphics/Canvas;)V"
+i = gp_s.find(hdr)
+if i < 0:
+    print("HEADER FAIL:", hdr)
+    sys.exit(1)
+j = gp_s.find("\n.end method", i)
+if j < 0:
+    print("END FAIL:", hdr)
+    sys.exit(1)
+j += len("\n.end method")
+stock_body = gp_s[i:j].replace(hdr, ".method menuDrawStock(Landroid/graphics/Canvas;)V", 1)
+wrapper = """.method menuDraw(Landroid/graphics/Canvas;)V
+    .locals 1
+
+    invoke-static {p0, p1}, Lorg/nxnative/android/MenuUI;->draw(Lorg/nxnative/android/Gamepad;Landroid/graphics/Canvas;)Z
+
+    move-result v0
+
+    if-nez v0, :cond_done
+
+    invoke-virtual {p0, p1}, Lorg/nxnative/android/Gamepad;->menuDrawStock(Landroid/graphics/Canvas;)V
+
+    :cond_done
+    return-void
+.end method
+
+""" + stock_body
+with open(GP, "w", encoding="utf-8") as f:
+    f.write(gp_s[:i] + wrapper + gp_s[j:])
+print("ok: menuDraw wrapped with menuDrawStock fallback")
+
 # ---------- GameStart.smali ----------
 
-# 8. renderQuality: delegate (full body swap)
+# 9. renderQuality: delegate
 replace_method(GS, ".method static renderQuality(Landroid/content/Context;)Ljava/lang/String;",
 """.method static renderQuality(Landroid/content/Context;)Ljava/lang/String;
     .locals 1
@@ -430,14 +367,14 @@ replace_method(GS, ".method static renderQuality(Landroid/content/Context;)Ljava
     return-object v0
 .end method""")
 
-# 9. applyBlackFlagDisplay: delegate (keep the throws annotation)
+# 10. applyBlackFlagDisplay call site: delegate
 patch(GS,
 """    invoke-direct {p0}, Lorg/nxnative/android/GameStart;->applyBlackFlagDisplay()V
 """,
 """    invoke-static {p0}, Lorg/nxnative/android/Ac4Mods;->applyDisplay(Lorg/nxnative/android/GameStart;)V
 """)
 
-# 10. start: applyEnv after DM_FPS_HOLD
+# 11. start: applyEnv (perf/driver env + permanent cheat engine arm)
 patch(GS,
 """    const-string p1, "DM_FPS_HOLD"
 
@@ -454,60 +391,11 @@ patch(GS,
     invoke-static {p0}, Lorg/nxnative/android/Ac4Mods;->applyEnv(Landroid/content/Context;)V
 """)
 
-# 11. Uplay reward unlock: launch param /gamerewardsPurchased:0 -> pref-driven
+# 12. Permanent supported Uplay / Ubisoft Club rewards unlock mask (65535 = %hu max)
 patch(GS,
-"""    move-result-object v3
+"""    const-string v4, " /gamerewardsPurchased:0"
+""",
+"""    const-string v4, " /gamerewardsPurchased:65535"
+""")
 
-    const-string v4, " /gamerewardsPurchased:0"
-
-    invoke-virtual {v3, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;""",
-"""    move-result-object v3
-
-    invoke-static {p0}, Lorg/nxnative/android/GameStart;->uplayRewardsPurchased(Landroid/content/Context;)Ljava/lang/String;
-
-    move-result-object v4
-
-    invoke-virtual {v3, v4}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;""")
-
-with open(GS, encoding="utf-8") as f:
-    _gs = f.read()
-_anchor = ".method private applyBlackFlagLanguages()V"
-if "uplayRewardsPurchased(Landroid/content/Context;)Ljava/lang/String;" not in _gs:
-    _helper = '''.method private static uplayRewardsPurchased(Landroid/content/Context;)Ljava/lang/String;
-    .locals 3
-
-    const-string v0, "game"
-
-    const/4 v1, 0x0
-
-    invoke-virtual {p0, v0, v1}, Landroid/content/Context;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;
-
-    move-result-object v0
-
-    const-string v1, "unlock_uplay_rewards"
-
-    const/4 v2, 0x0
-
-    invoke-interface {v0, v1, v2}, Landroid/content/SharedPreferences;->getBoolean(Ljava/lang/String;Z)Z
-
-    move-result v0
-
-    if-eqz v0, :cond_uplay_on
-
-    const-string v0, " /gamerewardsPurchased:65535"
-
-    return-object v0
-
-    :cond_uplay_on
-    const-string v0, " /gamerewardsPurchased:0"
-
-    return-object v0
-.end method
-
-'''
-    _gs = _gs.replace(_anchor, _helper + _anchor, 1)
-    with open(GS, "w", encoding="utf-8") as f:
-        f.write(_gs)
-    print("ok: uplay launch-param helper")
-
-print("ALL PATCHES APPLIED")
+print("ALL v1.3.0 PATCHES APPLIED")

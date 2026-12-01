@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.3.0] — 2026-12-01
+### Fixed (crash root causes)
+- **Removed the entire interactive cheat menu** (`Cheats.java`, `libcheatmenu.so`, and
+  the Cheats / Uplay / ADPF / Thermal menu rows) that caused crashes on Redmi Pad Pro
+  (Snapdragon 7s Gen 2 / Adreno 710, Android 16).
+- **Fault-safe native cheat engine (`libac4cheats.so`)**: replaced raw `memcpy` pointer
+  dereferences (which raised `SIGSEGV` when chain pointers went stale across loading or
+  menu transitions) with `/proc/self/mem` `pread`/`pwrite` plus pointer plausibility and
+  value sanity gates.
+- **Dropped the misparsed `P_MAXHEALTH` entry** from v1.1.0/v1.2.0: Atmosphere opcode 6
+  (`680F0000 00000100 00FF00FF`) stores the high 32 bits of the 64-bit value in word 1,
+  not an offset — v1.2.0 had been writing `0x00FF00FF` to unrelated player memory at
+  `+0x1A8`. Opcode 6 decoding in `AC4_CHEATS_FILE` is fixed too.
+- **Two-stage guest module discovery**: matches `main.patched.bin` in `/proc/self/maps`
+  and falls back to fault-safe signature scanning of large executable VMAs (>= 32 MB)
+  using two unique unpatched 16-byte code signatures (`+0x2000` and `+0x3000`).
+
+### Changed
+- **Permanent, automatically enabled built-in cheats** (no UI, no toggles): Unlimited
+  Health, Unlimited Breath, Jackdaw Invincibility, Unlimited Reales (999,999,999).
+- **Permanent Ubisoft Club rewards unlock**: supported engine parameter
+  `/gamerewardsPurchased:65535` (16-bit mask max) applied automatically; `io.avm.r7`
+  and save compatibility untouched.
+- **Upgraded Port Menu UI (`MenuUI.java` v2)**: zero-allocation cached paints/gradients,
+  ornamental gold-diamond header divider, capsule value badges, rounded gold selection
+  highlight, and a catch-all `try/catch` wrapper that falls back to `menuDrawStock` on
+  any unexpected error. Keeps stock 8 rows + Frame rate + Performance profile (10 rows);
+  extended 360p–1080p render quality and bundled Turnip HAL driver preserved; ADPF and
+  thermal guard stay at host defaults.
+- **On-device discovery instrumentation**: bounded two-pass hexdumps (`t0`, `t0+90s`) of
+  resolved profile/ship/player objects written to `ac4_diag.log`, plus extended
+  `PROF|SHIP|PLR <hexoff> <hexval>` lines in `AC4_CHEATS_FILE` for verifying ammunition,
+  cannonballs, mortars, crew, crafting resources, and consumables on real hardware
+  without guessing offsets.
+
 ## [1.2.0] — 2026-12-01
 ### Fixed
 - Cheat engine arming: the status string contained "ready" even while the guest module

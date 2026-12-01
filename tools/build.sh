@@ -77,18 +77,17 @@ echo "== 2. decode original.apk (smali only; resources/assets untouched)"
 grep -q "Ac4Mods" work/smali/org/nxnative/android/Gamepad.smali 2>/dev/null \
   && { echo "ERROR: work/ already patched — start from a fresh decode"; exit 1; }
 
-echo "== 3. apply the asserted smali patches (stage 1 + stage 2: premium menu, GPU rows)"
-python3 patches/patch_smali.py
-python3 patches/patch_smali2.py
+echo "== 3. apply the asserted smali patches (v1.3.0: menu UI upgrade + permanent cheats + Uplay)"
+AC4_SMALI_DIR=work/smali/org/nxnative/android python3 patches/patch_smali3.py
 
 echo "== 4. compile + dex the new classes"
 javac -source 1.8 -target 1.8 -nowarn -classpath "$ANDROID_JAR" \
   -d build/classes \
   build/stubs/org/nxnative/android/*.java \
-  java/org/nxnative/android/Ac4Mods.java java/org/nxnative/android/Cheats.java java/org/nxnative/android/MenuUI.java
+  java/org/nxnative/android/Ac4Mods.java java/org/nxnative/android/Ac4Cheats.java java/org/nxnative/android/MenuUI.java
 "$D8" --release --min-api 29 --lib "$ANDROID_JAR" --classpath build/classes \
   --output build/dex/ \
-  build/classes/org/nxnative/android/Ac4Mods*.class build/classes/org/nxnative/android/Cheats*.class \
+  build/classes/org/nxnative/android/Ac4Mods*.class build/classes/org/nxnative/android/Ac4Cheats*.class \
   build/classes/org/nxnative/android/MenuUI*.class
 
 echo "== 5. assemble patched smali tree and merge the dexes"
@@ -108,8 +107,8 @@ echo "== 6. native libraries (NDK — 16KB ELF page alignment + SONAME)"
 # Android 15+/16 devices with 16KB pages reject APKs whose ELF LOAD segments are
 # 4KB-aligned; -Wl,-z,common-page-size keeps segments contiguous.
 # -Wl,-soname matches the port's own libraries (verified present in all stock .so files).
-"$NDK_CC" -shared -fPIC -O2 -Wall -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,-soname,libcheatmenu.so -o build/libs/libcheatmenu.so native/cheatmenu.c -llog
-"$NDK_CC" -shared -fPIC -O2 -Wall -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,-soname,libturniphal.so -o build/libs/libturniphal.so native/turniphal.c -llog -ldl
+"$NDK_CC" -shared -fPIC -O2 -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,-soname,libac4cheats.so -o build/libs/libac4cheats.so native/ac4cheats.c -llog
+"$NDK_CC" -shared -fPIC -O2 -Wall -Wextra -Werror -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 -Wl,-soname,libturniphal.so -o build/libs/libturniphal.so native/turniphal.c -llog -ldl
 
 echo "== 7. assemble the APK cleanly (raw-copy, zero Info-ZIP extras, valid 0xd935 alignment)"
 # tools/pack_apk.py copies every untouched original entry byte-for-byte (spv.zip stays
@@ -117,10 +116,10 @@ echo "== 7. assemble the APK cleanly (raw-copy, zero Info-ZIP extras, valid 0xd9
 # META-INF signature, and appends the new files with clean 2024 DOS timestamps.
 if [ "$BUNDLE_DRIVER" = 1 ]; then
   python3 tools/pack_apk.py original.apk build/aligned.apk build/merged/classes.dex \
-    build/libs/libcheatmenu.so build/libs/libturniphal.so "$TURNIP_ZIP"
+    build/libs/libac4cheats.so build/libs/libturniphal.so "$TURNIP_ZIP"
 else
   python3 tools/pack_apk.py original.apk build/aligned.apk build/merged/classes.dex \
-    build/libs/libcheatmenu.so build/libs/libturniphal.so
+    build/libs/libac4cheats.so build/libs/libturniphal.so
 fi
 "$ZIPALIGN" -c -p 4 build/aligned.apk >/dev/null
 

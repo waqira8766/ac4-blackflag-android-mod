@@ -10,7 +10,7 @@ import sys
 import zipfile
 
 EXPECTED_ADDED = {
-    "lib/arm64-v8a/libcheatmenu.so",
+    "lib/arm64-v8a/libac4cheats.so",
     "lib/arm64-v8a/libturniphal.so",
 }
 ALLOWED_ADDED_PREFIXES = ("META-INF/", "assets/game/turnip/")

@@ -155,13 +155,13 @@ def pack_apk(orig_apk, out_apk, replacements, additions):
 
 if __name__ == "__main__":
     if len(sys.argv) < 6:
-        print("usage: pack_apk.py <orig.apk> <out.apk> <classes.dex> <libcheatmenu.so> <libturniphal.so> [turnip.zip]")
+        print("usage: pack_apk.py <orig.apk> <out.apk> <classes.dex> <libac4cheats.so> <libturniphal.so> [turnip.zip]")
         sys.exit(2)
     orig, out, dex, libcheat, libturnip = sys.argv[1:6]
     replacements = {"classes.dex": (dex, zipfile.ZIP_DEFLATED)}
     additions = [
-        ("lib/arm64-v8a/libcheatmenu.so", libcheat, zipfile.ZIP_DEFLATED),
-        ("lib/arm64-v8a/libturniphal.so", libturnip, zipfile.ZIP_DEFLATED),
+        (f"lib/arm64-v8a/{os.path.basename(libcheat)}", libcheat, zipfile.ZIP_DEFLATED),
+        (f"lib/arm64-v8a/{os.path.basename(libturnip)}", libturnip, zipfile.ZIP_DEFLATED),
     ]
     if len(sys.argv) >= 7 and os.path.isfile(sys.argv[6]):
         tzip = sys.argv[6]
