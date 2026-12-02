@@ -1,7 +1,7 @@
-# AC4 Black Flag — Android Port Mod (offline cheat menu & performance profiles)
+# AC4 Black Flag — Android Port Mod (performance profiles & data manager)
 
-An offline, single-player cheat menu, selectable render resolutions, frame-rate options and
-Turnip HAL driver support for the Android port of **Assassin's Creed IV: Black Flag**
+Always-on offline cheats, selectable render resolutions, frame-rate options, Turnip HAL driver
+support and a premium Import / Export Data Manager for the Android port of **Assassin's Creed IV: Black Flag**
 (DroidPlay/NXNative port, title `010044700DEB0000`, main build `85F5D5AB6187F602`).
 
 This repository contains **only the mod's own code and patch tooling**. It ships no game
@@ -16,18 +16,23 @@ port APK, exactly as documented below.
 
 | Row | What it does |
 |---|---|
-| **Cheats** | Individual toggles, Enable/Disable-All, persistent preferences, live apply/fail counters, and a **Status** dialog that explicitly separates *implemented / pending / unsupported* |
 | **Frame rate** | 60 fps (ported 60-fps patch) · 30 fps · the game's own step · **40 fps (experimental)** · Uncapped (host profiling mode) |
-| **Performance profile** | Sustained 40 · 540p (Adreno 710) · Performance 60 · 720p · Battery 30 · 480p · Sharpness 60 · 1080p |
-| **Unlock Uplay rewards** | Marks every Uplay "purchased" reward as owned through the port's own launch parameter (`/gamerewardsPurchased:65535`): Uplay-club outfits, weapons and ship cosmetics. Applies on the next full game start. |
+| **Performance profile** | Sustained 40 · 540p (Adreno 710) · Balanced 60 · 540p · Performance 60 · 720p · Battery 30 · 480p · Sharpness 60 · 1080p |
+| **Import / Export** | Premium Data Vault: bundles to public `Download/AC4Mod/`, SAF imports, custom files, local backups, rollback and staged save restore (see [docs/DATA-MANAGER.md](docs/DATA-MANAGER.md)) |
 | Render quality | **360p / 480p / 540p / 600p** / 720p / 900p / 1080p (via `DM_OPMODE` + `DM_RENDER_SCALE`) |
 | Overlay | FPS counter now also shows the actual render resolution, e.g. `40 fps · 540p` |
 
-### Cheat status (honest, as of v1.0.0)
+> v1.3.0 removed the interactive cheat menu after a Redmi Pad Pro crash. The verified cheats now
+> run permanently and automatically (health, breath, ship health, Reales), with no UI surface.
+> Ubisoft Club rewards are enabled through the port's own supported launch mask. v1.4.0 adds the
+> Data Manager and leaves the manifest, package name and save format untouched. To update an
+> installed v1.3.0 build, sign with the **same keystore** used for that release.
+
+### Permanent cheats (v1.3.0, no UI)
 
 | Status | Items |
 |---|---|
-| **Implemented** — verified Atmosphere-format programs for this exact build; on-device confirmation pending | Unlimited health · max health bar · underwater breath · Jackdaw invincibility · unlimited Reales (value-configurable) · speed up |
+| **Always-on, implemented** — verified Atmosphere-format programs for this exact build; on-device confirmation pending | Unlimited health · underwater breath · Jackdaw invincibility · unlimited Reales |
 | **Pending device probe** — no offsets shipped (nothing is guessed); verified codes can be added at runtime via `AC4_CHEATS_FILE` | Bullets, darts, smoke bombs, consumables · wood/metal/cloth/sugar/rum · crew, cannonballs, mortars, heavy shot · instant reload |
 | **Unsupported** — would require runtime code hooks or save-data edits; not implemented | No fall damage · one-hit kills · invisibility · wanted-level disable · unlock-all |
 
@@ -62,15 +67,16 @@ Commonly requested, but not safe to ship without device-verified evidence:
 | Story at N% completion | Sequence/progression flags live in save data. Forging them desynchronises mission triggers, cutscenes and checkpoints. |
 | Unlock all weapons/outfits/equipment (non-Uplay) | Progression-gated save-data edits carry the same corruption risk. |
 
-The one unlock that is a supported, engine-negotiated path — the Uplay reward mask — is exposed as
-a toggle. Everything else above risks save corruption on first use, so it stays off the menu.
+The one unlock that is a supported, engine-negotiated path — the Uplay reward mask — is enabled
+permanently through the port's own launch parameter. Everything else above risks save corruption
+on first use, so it stays off the build.
 
 ### What is deliberately untouched
 
 ROMFS data, the patched game image (`main.patched.bin`), the host runtime libraries, the
 manifest, resources, the save system, touch controls, the licensing check and all mission logic
-are **byte-identical** to the original APK. Cheats are memory writes that happen only while a
-toggle is on; with everything off the game behaves exactly as before.
+are **byte-identical** to the original APK. Permanent cheats are fault-safe `/proc/self/mem`
+writes guarded by pointer/range checks; the Data Manager only touches allowlisted user data.
 
 ---
 
@@ -86,20 +92,17 @@ Requirements: JDK 17+, Android SDK build-tools 34 (`d8`, `apksigner`, `zipalign`
 # 2. One-time deps (edit to your environment):
 #    tools/setup.sh   — or install apktool / build-tools / android.jar / NDK yourself
 
-# 3. Decode (smali only — resources and assets are left untouched):
-java -jar apktool.jar d --no-res --no-assets original.apk -o work
-
-# 4. Apply the ten surgical smali patches (each patch asserts its anchor exactly once):
-python3 patches/patch_smali.py
-
-# 5. Build and sign (keystore passphrase comes from the AC4KS_PASS environment variable;
-#    nothing secret is stored in this repository):
+# 3. Build and sign. tools/build.sh decodes original.apk into a fresh work/ tree and
+#    applies patch_smali3.py + patch_data.py with asserted anchors. To update an
+#    installed build, point AC4KS_FILE at the SAME keystore used for that release.
 export AC4KS_PASS="choose-your-own-passphrase"
+export AC4KS_FILE="path/to/your-existing.keystore"   # optional; default ./ac4-mod.keystore
 bash tools/build.sh
 ```
 
 Output: `AC4-BlackFlag-mod-signed.apk` — only `classes.dex` plus three added files differ from
-the input APK (see *Verification* below).
+the input APK (see *Verification* below). The Data Manager adds Java classes only; it adds no
+permissions, resources, activities or native libraries.
 
 ### Recommended driver pairing (Snapdragon 7s Gen 2 / Adreno 710)
 
@@ -115,14 +118,16 @@ per-driver crash fallback keeps working.
 ```bash
 # entry-by-entry comparison with the original APK
 python3 tools/verify_apk.py original.apk AC4-BlackFlag-mod-signed.apk
+APK=AC4-BlackFlag-mod-signed.apk REF_APK=original.apk \
+  SMALI_DIR=work/smali/org/nxnative/android python3 tools/verify_data_manager.py
 
 # re-disassemble the result and confirm the hooks
 java -jar apktool.jar d --no-res --no-assets AC4-BlackFlag-mod-signed.apk -o verify
-grep -n "Ac4Mods\|Cheats;->open" verify/smali/org/nxnative/android/*.smali
+grep -n "DataManager\|dataManagerValue" verify/smali/org/nxnative/android/*.smali
 ```
 
 Expected diff vs the original: `classes.dex` changed; `META-INF/MANIFEST.MF` regenerated by the
-signer; old signature files removed; **added**: `lib/arm64-v8a/libcheatmenu.so`,
+signer; old signature files removed; **added**: `lib/arm64-v8a/libac4cheats.so`,
 `lib/arm64-v8a/libturniphal.so`, `assets/game/turnip/…zip`, new signature files. Everything
 else — including `assets/game/spv.zip` and `assets/game/code/main.patched.bin` — must hash
 identically.
@@ -135,6 +140,7 @@ verification evidence.
 ## Documentation
 
 * [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the port works and where the mod hooks in
+* [docs/DATA-MANAGER.md](docs/DATA-MANAGER.md) — bundle format, Downloads/SAF policy, backups, save staging
 * [docs/CHEAT-PROGRAMS.md](docs/CHEAT-PROGRAMS.md) — verified programs, formats and anchors
 * [docs/DEVICE-TESTING.md](docs/DEVICE-TESTING.md) — device test checklist and log reading
 * [docs/RU.md](docs/RU.md) — краткая инструкция на русском
@@ -144,7 +150,7 @@ verification evidence.
 * **Offline single-player only.** Never use with online services, leaderboards or multiplayer.
 * Use only with your own, legally obtained copy of the game.
 * This project hosts no copyrighted game data and no third-party driver binaries.
-* The cheat menu is a personal-use trainer; the game remains the property of its publisher,
+* The mod is a personal-use trainer; the game remains the property of its publisher,
   and the port of its author. Credits for the original Atmosphere cheat programs go to their
   original authors (Patjenova, Retroboy and others — see docs).
 

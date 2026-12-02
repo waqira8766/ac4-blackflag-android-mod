@@ -46,13 +46,38 @@ Interpreting results:
 3. If the shim cannot resolve the HAL, the host falls back to the system driver and the
    log says why — file an issue with the logcat excerpt.
 
-## 4. Known-safe failure modes
+## 4. Import / Export Data Manager (v1.4.0)
+
+1. Start the game, open the pause menu. There must be **11 rows** in the Black Flag menu:
+   the stock rows, Frame rate, Performance profile and **Import / Export**.
+2. Open **Import / Export**. The dark Data Vault panel must render without touching the
+   game; Close/back must return safely.
+3. **Export to Downloads**: the progress dialog disappears; the file must appear in
+   `Download/AC4Mod/` and in the Data Vault's **Public Downloads** list. Open and Share must
+   launch a system handler (or fall back to a chooser). No storage permission prompt should
+   appear on Android 13–16.
+4. **Import bundle**: pick the exported ZIP. A preview must show the entry count, settings
+   and save warning. After **Back up & import**, `adb shell ls
+   /data/user/0/org.nxnative.game.t010044700deb0000/files/backups/` must show a
+   `pre-import-*` directory. **Rollback last import** must restore it.
+5. **Save staging**: import a bundle containing saves. Verify files under
+   `files/saves-import/` and `.pending`. Fully restart the game; the save must load and
+   `files/saves/.010044700DEB0000.before-import-*` must exist. Do not judge save import
+   before a restart.
+6. **Custom import**: pick a settings JSON, a `game.xml`, a touch layout, and an arbitrary
+   binary. Settings must apply after restart; the binary must land under
+   `files/imports/<stamp>/` and must not execute.
+7. **Android 16**: repeat export/import/list. MediaStore/SAF must work with no
+   `WRITE_EXTERNAL_STORAGE` or `MANAGE_EXTERNAL_STORAGE` grant. If an OEM rejects the
+   MediaStore insert, the export dialog must offer the system “Choose location” fallback.
+
+## 5. Known-safe failure modes
 
 * Cheat library fails to load → the Cheats dialog shows the exact `UnsatisfiedLinkError`.
 * A chain pointing at a not-yet-created object → counted as a failure, retried; no crash.
 * Driver crash → the port's own per-driver fallback returns to the system driver once.
 
-## 5. Reporting
+## 6. Reporting
 
 Open an issue with: device model, Android version, the game menu's **Status** output,
 `ac4_diag.log` (Share log), and the relevant `logcat` section. Do not attach any game files.

@@ -4,6 +4,9 @@
 # Inputs  : original.apk (YOUR copy of the port APK, not in this repo)
 #           turnip/Turnip-710-720-722-v4.7.zip (optional: your Turnip HAL driver zip)
 # Env     : AC4KS_PASS   (required) passphrase for the local signing keystore
+#           AC4KS_FILE   (default ./ac4-mod.keystore) signing keystore; to update an
+#                        installed build, point this at the SAME key used before
+#           AC4KS_ALIAS  (default ac4mod)
 #           APKTOOL_JAR (default ./tools/apktool.jar)
 #           D8, APKSIGNER, ZIPALIGN (build-tools binaries)
 #           ANDROID_JAR  (platform android.jar, API 34)
@@ -77,18 +80,22 @@ echo "== 2. decode original.apk (smali only; resources/assets untouched)"
 grep -q "Ac4Mods" work/smali/org/nxnative/android/Gamepad.smali 2>/dev/null \
   && { echo "ERROR: work/ already patched — start from a fresh decode"; exit 1; }
 
-echo "== 3. apply the asserted smali patches (v1.3.0: menu UI upgrade + permanent cheats + Uplay)"
+echo "== 3. apply the asserted smali patches (v1.3.0 base + v1.4.0 data manager)"
 AC4_SMALI_DIR=work/smali/org/nxnative/android python3 patches/patch_smali3.py
+AC4_SMALI_DIR=work/smali/org/nxnative/android python3 patches/patch_data.py
 
 echo "== 4. compile + dex the new classes"
-javac -source 1.8 -target 1.8 -nowarn -classpath "$ANDROID_JAR" \
+javac -source 1.8 -target 1.8 -parameters -nowarn -classpath "$ANDROID_JAR" \
   -d build/classes \
   build/stubs/org/nxnative/android/*.java \
-  java/org/nxnative/android/Ac4Mods.java java/org/nxnative/android/Ac4Cheats.java java/org/nxnative/android/MenuUI.java
+  java/org/nxnative/android/Ac4Mods.java java/org/nxnative/android/Ac4Cheats.java \
+  java/org/nxnative/android/MenuUI.java java/org/nxnative/android/DataManager.java \
+  java/org/nxnative/android/DataVaultUI.java
 "$D8" --release --min-api 29 --lib "$ANDROID_JAR" --classpath build/classes \
   --output build/dex/ \
   build/classes/org/nxnative/android/Ac4Mods*.class build/classes/org/nxnative/android/Ac4Cheats*.class \
-  build/classes/org/nxnative/android/MenuUI*.class
+  build/classes/org/nxnative/android/MenuUI*.class build/classes/org/nxnative/android/DataManager*.class \
+  build/classes/org/nxnative/android/DataVaultUI*.class
 
 echo "== 5. assemble patched smali tree and merge the dexes"
 java -jar "$APKTOOL_JAR" b work -o build/edited.apk >/dev/null
@@ -124,14 +131,16 @@ fi
 "$ZIPALIGN" -c -p 4 build/aligned.apk >/dev/null
 
 echo "== 8. sign (v1+v2+v3, RSA-2048, cert start 2024 so it is never future-dated)"
-KS=ac4-mod.keystore
+KS="${AC4KS_FILE:-ac4-mod.keystore}"
+KS_ALIAS="${AC4KS_ALIAS:-ac4mod}"
 if [ ! -f "$KS" ]; then
-  keytool -genkeypair -keystore "$KS" -alias ac4mod -keyalg RSA -keysize 2048 -sigalg SHA256withRSA \
+  keytool -genkeypair -keystore "$KS" -alias "$KS_ALIAS" -keyalg RSA -keysize 2048 -sigalg SHA256withRSA \
     -startdate "2024/01/01 00:00:00" -validity 10000 -storepass "$AC4KS_PASS" -keypass "$AC4KS_PASS" \
     -dname "CN=AC4 Offline Mod, OU=Local, O=Local, L=Local, ST=Local, C=IN" >/dev/null 2>&1
   echo "generated $KS (passphrase from AC4KS_PASS; keep it — updates must be signed with the same key)"
 fi
-"$APKSIGNER" sign --ks "$KS" --ks-pass "pass:$AC4KS_PASS" --key-pass "pass:$AC4KS_PASS" \
+"$APKSIGNER" sign --ks "$KS" --ks-key-alias "$KS_ALIAS" \
+  --ks-pass "pass:$AC4KS_PASS" --key-pass "pass:$AC4KS_PASS" \
   --min-sdk-version 24 --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
   --out AC4-BlackFlag-mod-signed.apk build/aligned.apk
 "$APKSIGNER" verify --min-sdk-version 24 AC4-BlackFlag-mod-signed.apk

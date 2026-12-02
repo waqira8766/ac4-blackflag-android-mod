@@ -221,7 +221,7 @@ public final class MenuUI {
         P_TEXT.setTextSize(9f * u);
         P_TEXT.setColor(INK_MUTED);
         P_TEXT.setTextAlign(Paint.Align.RIGHT);
-        c.drawText("v1.3.0", box.right - 12f * u, box.bottom - 5f * u, P_TEXT);
+        c.drawText("v1.4.0", box.right - 12f * u, box.bottom - 5f * u, P_TEXT);
 
         // 8. Close medallion (same anchor as stock menu: menuCx/menuCy)
         float bx = g.menuCx();

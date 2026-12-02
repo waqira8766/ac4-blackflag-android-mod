@@ -81,12 +81,58 @@ option remain untouched.
 ## Java layer (where the smali patches hook)
 
 * `GameStart.applyBlackFlagDisplay` → `Ac4Mods.applyDisplay` (all 7 render qualities)
-* `GameStart.start` → `Ac4Mods.applyEnv` (frame-rate/pacing env + `Cheats.arm`)
-* `Gamepad.menuN/menuId/menuLabel/menuValue/menuAct` → three new rows (11/12/13)
+* `GameStart.start` → `Ac4Mods.applyEnv` (frame-rate/pacing env, staged save apply, `Ac4Cheats.arm`)
+* `Gamepad.menuN/menuId/menuLabel/menuValue/menuAct` → three new rows (11/13/14):
+  Frame rate, Performance profile, Import / Export
 * `Gamepad.fpsTick` → `Ac4Mods.fpsLabel` (`"40 fps · 540p"`)
 * `Gamepad.chooseRenderQuality` → `Ac4Mods.chooseRenderQuality`
 * `GameStart.renderQuality` → `Ac4Mods.renderQuality` (extended set)
+* `GameActivity.onActivityResult` → `DataManager.onActivityResult` for request codes
+  41 (bundle), 42 (custom file) and 43 (SAF export fallback); code 3 (Turnip picker)
+  stays intact.
 
-The licensing/anti-tamper module (`io.avm.r7`), save system, and touch controls are
-untouched. `patch_smali.py` contains exactly ten patches, each asserting its anchor occurs
-exactly once, so the build fails loudly if a future port version drifts.
+The licensing/anti-tamper module (`io.avm.r7`), save format, and touch controls are
+untouched. `patches/patch_smali3.py` contains the v1.3.0 patches; `patches/patch_data.py`
+contains six more asserted anchors for the v1.4.0 Data Manager row and activity result
+dispatch. Both fail loudly if a future port version drifts.
+
+## Data Manager storage model (v1.4.0)
+
+```
+GameActivity (NativeActivity)
+  └── Gamepad pause menu row id 14
+        └── DataVaultUI (code-only premium dialog)
+              ├── DataManager.exportToDownloads
+              │     └── MediaStore.Downloads (Download/AC4Mod, IS_PENDING)
+              ├── DataManager.startBundlePicker / startCustomPicker
+              │     └── ACTION_OPEN_DOCUMENT (SAF)
+              └── backups
+                    files/backups/<stamp>-<type>/
+                      manifest.json + settings.json + payload/…
+```
+
+* Settings are serialized as typed JSON (`game`, `nxnative`, `launcher_<TID>`); only
+  allowlisted keys are accepted. `settings.json` always carries the effective
+  `render_quality`/`frame_rate` defaults so an untouched install produces an importable
+  bundle.
+* Bundle entries are restricted to `settings.json`, `files/black-flag-touch.json`,
+  `saves/<TID>`/`<TID>_device`, `external/env.txt`, `external/games/<TID>/launcher.txt`,
+  `…/vk_start.txt` and capped `logs/`. ROMFS, game code, shaders and the driver binary are
+  never read or written.
+* `env.txt` / `launcher.txt` imports are line-validated to `DM_*` keys only.
+* Save entries are never written into a live save. They go to `files/saves-import/` with a
+  `.pending` marker; `Ac4Mods.applyEnv` calls `DataManager.applyPendingSaves()` at the next
+  launch, renames the old `saves/<TID>` to `.before-import-<stamp>`, then renames the staged
+  directory into place. This avoids racing the engine's `saves/<TID>.work → <TID>` commit.
+* Backups and rollback use the same allowlist/mapping; a failed restore attempts to apply
+  the automatically created `pre-rollback` snapshot.
+
+### Toolchain note
+
+`javac -parameters` is mandatory for the new classes with this build-tools 34 / D8 8.2.2
+toolchain: D8 crashes on `MethodParameters` entries with empty names, which javac emits for
+some anonymous inner-class constructors. The same D8 build also cannot dex anonymous
+generic `Comparator` bridge methods, so `DataManager` uses a small insertion sort.
+
+See [DATA-MANAGER.md](DATA-MANAGER.md) for the bundle schema, security checks and device
+test plan.

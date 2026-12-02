@@ -166,6 +166,12 @@ public final class Ac4Mods {
             try { Diag.log(c, "[Perf] applyEnv failed: " + t + "\n"); } catch (Throwable ignored) { }
         }
         applyDriverProfile(c);
+        // Apply any save data staged by the Data Manager before the engine mounts saves.
+        try {
+            DataManager.applyPendingSaves(c);
+        } catch (Throwable t) {
+            try { Diag.log(c, "[Data] pending save apply failed: " + t + "\n"); } catch (Throwable ignored) { }
+        }
         Ac4Cheats.arm(c);
     }
 
@@ -348,6 +354,18 @@ public final class Ac4Mods {
                     .setNegativeButton(ru(c) ? "\u041e\u0442\u043c\u0435\u043d\u0430" : "Cancel", null)
                     .show();
         } catch (Throwable ignored) { }
+    }
+
+    /* ---------------- import / export data manager ---------------- */
+
+    /** Menu value for the Data Manager row (cheap, cached). */
+    static String dataManagerValue(Context c) {
+        return DataManager.summary(c);
+    }
+
+    /** Menu action for the Data Manager row. */
+    static void openDataManager(Gamepad g) {
+        DataManager.open(g);
     }
 
     static void toast(Gamepad g, String s) {

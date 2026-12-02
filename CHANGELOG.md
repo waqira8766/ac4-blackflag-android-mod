@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.4.0] — 2026-12-01
+### Added
+- **Premium Import / Export Data Manager** (`DataManager.java`, `DataVaultUI.java`), opened
+  from a new 11th Black Flag menu row (`Import / Export`, id 14). Dark steel/gold panel,
+  scrollable cards, safe-area dialog window, English + Russian labels.
+- **Public Downloads export** through `MediaStore.Downloads`
+  (`Download/AC4Mod/AC4-Data-YYYYMMDD-HHMMSS.zip`), with `IS_PENDING` finalization,
+  collision-name readback, pending-row cleanup and an `ACTION_CREATE_DOCUMENT` fallback.
+  No storage permission and no manifest change.
+- **Bundle import** via SAF (`ACTION_OPEN_DOCUMENT`) with `manifest.json` +
+  `settings.json`, SHA-256 per entry, path allowlist, ZIP-bomb/size caps, preview dialog,
+  and an automatic `pre-import` backup before any write.
+- **Backups and rollback** in `files/backups/`: manual snapshots, restore with an automatic
+  `pre-rollback` snapshot, “Rollback last import”, retention (10), and a protected marker.
+- **Custom-file imports**: JSON/XML settings, validated touch layout, arbitrary files stored
+  in `files/imports/` (never executed or extracted), plus a Public Downloads browser
+  (open/share/delete).
+- **Safe save restores**: save entries are staged in `files/saves-import/` and installed by
+  `Ac4Mods.applyEnv` at the next game start, after renaming the old save to
+  `.before-import-<timestamp>`; a live session can never overwrite imported saves mid-flight.
+- **Static verifier** `tools/verify_data_manager.py` (manifest identity, DEX markers,
+  forbidden legacy storage APIs, menu dispatch, 16 KB ELF alignment, entry CRC parity).
+- Documentation: `docs/DATA-MANAGER.md`, updated README/CHANGELOG/RU/device checklist.
+
+### Fixed / build
+- `tools/build.sh` now applies `patch_smali3.py` + `patch_data.py` and compiles the two new
+  Java classes.
+- `javac -parameters` is required: D8 8.2.2 in this toolchain crashes on `MethodParameters`
+  entries whose names are empty (anonymous inner classes). Documented in the build script.
+- `DataVaultUI`/`DataManager` avoid `Comparator` anonymous classes because the same D8 build
+  cannot dex generic comparator bridge methods; sorting is a small insertion sort.
+- `Ac4Mods.applyEnv` applies staged saves before arming the permanent cheat engine.
+- `MenuUI` footer is now `v1.4.0`.
+
 ## [1.3.0] — 2026-12-01
 ### Fixed (crash root causes)
 - **Removed the entire interactive cheat menu** (`Cheats.java`, `libcheatmenu.so`, and

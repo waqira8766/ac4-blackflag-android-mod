@@ -2,7 +2,7 @@
 
 ## Engine input format
 
-The engine (`native/cheatmenu.c`) implements the subset of the Atmosphere cheat VM that the
+The engine (`native/ac4cheats.c`) implements the subset of the Atmosphere cheat VM that the
 verified programs use, with semantics cross-checked against the official Atmosphere cheat
 format documentation:
 
@@ -14,7 +14,7 @@ format documentation:
 | `6T0RIor0` (e.g. `640F0000 0 imm`) | 1/2/4/8-byte store of `imm` at `[R[T]+off]` |
 | `0TMR00AA` | static store (only the Main-NSO region is supported here; the host's heap layout differs from Switch, so heap-based codes are rejected) |
 
-Programs are applied at ~15 Hz by a worker thread with guarded accesses: every load checks
+Programs are applied at 10 Hz (100 ms tick) by a worker thread with guarded accesses: every load checks
 the resolved address (plausibility + alignment), so a not-yet-initialized game object results
 in a counted failure, never a crash.
 
@@ -29,11 +29,9 @@ runtime-initialized, so the chains are walked at runtime, never assumed).
 | Cheat | Program (Atmosphere format) |
 |---|---|
 | Unlimited health | `580F0000 059BBA60` · `580F1000 78` · `+140` · `+30` · `+D8` · `+40` · `780F0000 A8` · `640F0000 0 00C80000` |
-| Max health bar | same chain · store `0x00FF00FF` at `+0x100` — the published 64-bit store's upper word is absent from the public listing, so only the verified 32-bit part is applied |
 | Underwater breath | same chain · `780F0000 E0` · `640F0000 0 3F800000` (1.0f) |
 | Jackdaw invincibility | `580F0000 05494F28` · `+10` · `+08` · `+30` · `+2D0` · `780F0000 158` · `640F0000 0 46FA0000` (32768.0f) |
 | Unlimited Reales | `580F0000 05A800D0` · `+80` · `+30` · `+C8` · `+68` · `+08` · `780F0000 60` · `640F0000 0 3B9AC9FF` (value configurable) |
-| Speed up | `580F0000 05A13418` · `+18` · `+08` · `+00` · `+40` · `+1E8` · `+170` · `+28` · `780F0000 8` · `640F0000 0 40800000` (4.0f; value configurable) |
 
 ## What is NOT shipped, and why
 
@@ -58,9 +56,9 @@ own format strings show the parameter is a **16-bit mask** (`/gamerewardsPurchas
 `0x374D5E3`, `0x374D637`, `0x374D61E` in `main.patched.bin`), so `65535` means "all Uplay rewards
 purchased".
 
-The **Unlock Uplay rewards** toggle rewrites that parameter in the launch file the port already
-generates (`black-flag-launch-<lang>-en.bin`). No game code is modified and no save is touched;
-turning the toggle off restores `/gamerewardsPurchased:0` on the next start.
+v1.3.0+ permanently rewrites that parameter in the launch file the port already generates
+(`black-flag-launch-<lang>-en.bin`) to `/gamerewardsPurchased:65535`. No game code is modified
+and no save is touched; there is no toggle.
 
 ## File format for `AC4_CHEATS_FILE`
 
@@ -74,5 +72,5 @@ Standard Atmosphere-style lines; every cheat becomes one row with the `[name]` t
 640F0000 00000000 0000270F
 ```
 
-Loaded once at engine init (`AC4_CHEATS_FILE` env). Rows loaded from the file are marked
-`•` in the menu (built-in verified rows show `✓`).
+Loaded once at engine init (`AC4_CHEATS_FILE` env). Rows loaded from the file are applied
+automatically with the same guarded writes; v1.3.0 removed the interactive cheat menu.
