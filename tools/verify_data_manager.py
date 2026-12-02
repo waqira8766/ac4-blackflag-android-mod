@@ -1203,9 +1203,11 @@ def main():
             if os.environ.get("VERIFY_DEBUG"):
                 import traceback
                 traceback.print_exc()
-            if not any(r[0] == label for r in ck.results):
-                ck.results.append((label, "FAIL",
-                                   "unexpected error: %s" % type(exc).__name__))
+            # A check may have recorded PASS before raising. Replace that result
+            # with FAIL; otherwise the summary could report PASS for a crashed check.
+            ck.results = [r for r in ck.results if r[0] != label]
+            ck.results.append((label, "FAIL",
+                               "unexpected error: %s" % type(exc).__name__))
 
     if ctx.get("zf") is not None:
         try:
