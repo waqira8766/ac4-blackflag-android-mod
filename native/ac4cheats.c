@@ -24,6 +24,23 @@
  * Built-in chains are the published Atmosphere programs for Black Flag
  * (title 010044700DEB0000, build 85F5D5AB6187F602) whose roots exist in the
  * shipped main.patched.bin image.
+ *
+ * v1.5.0 — runtime Immortality switch (softlock fix):
+ *   The v1.3.0/v1.4.0 engine forced Unlimited Health / Unlimited Breath /
+ *   Jackdaw invincibility every 100 ms with NO way to switch it off. Normal
+ *   missions depend on Edward taking damage (e.g. the Roberts ambush, where
+ *   his soldiers must shoot him to start the scripted capture), so an
+ *   always-on health freeze softlocks them. Changes:
+ *     - JNI nativeSetEnabled(int) toggles the engine live (no restart).
+ *       ON  -> writes the verified values as before;
+ *       OFF -> writes back the ORIGINAL value the first time each health
+ *              field is seen (health/breath/ship HP only, never money), then
+ *              stops writing, so damage, health and scripted sequences return
+ *              to stock behaviour.
+ *     - Optional "Immortality for key NPCs" (nativeSetNpcs) that skips only
+ *       VIP-tagged characters (targets that must survive scripted fights).
+ *     - health_issue() logs every rejected write (chain/value mismatch) so a
+ *       softlock can be diagnosed from ac4_diag.log instead of guessed.
  */
 #include <jni.h>
 #include <stdlib.h>
@@ -31,6 +48,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <errno.h>
@@ -189,6 +207,11 @@ static const uint32_t H_PLAYER[] = {0x78, 0x140, 0x30, 0xD8, 0x40};
 static const uint32_t H_SHIP[]   = {0x10, 0x08, 0x30, 0x2D0};
 static const uint32_t H_MONEY[]  = {0x80, 0x30, 0xC8, 0x68, 0x08};
 
+/* VIP flag = 1 << 7 at +0x88 of the same player object (verified on device:
+ * PLR pass 2, Edward health heals from 10 to 100 on the 8 Hz tick).
+ * Scripted fights (Roberts' ambush, boarding, ...) require a target to survive. */
+#define PLAYER_VIP_MASK 0x80u
+
 static const cheat_t BUILTINS[] = {
     {"health", "Unlimited health",      H_PLAYER, 5, 0xA8,  0x059BBA60, 0x00C80000u, sane_health},
     {"breath", "Unlimited breath",      H_PLAYER, 5, 0xE0,  0x059BBA60, 0x3F800000u, sane_breath},
@@ -196,14 +219,42 @@ static const cheat_t BUILTINS[] = {
     {"money",  "Unlimited Reales",      H_MONEY,  5, 0x60,  0x05A800D0, 0x3B9AC9FFu, sane_money},
 };
 #define N_BUILTIN ((int)(sizeof(BUILTINS) / sizeof(BUILTINS[0])))
+#define IDX_MONEY 3
+#define IDX_SHIP  2
 
 static uint64_t g_apply_cnt[N_BUILTIN];
+
+/* ---------------- runtime switches (JNI, never block the caller) ---------------- */
+
+static atomic_int g_enabled = 1;   /* immortality ON/OFF; money is affected by neither */
+static atomic_int g_npcs = 0;      /* optional: extend immortality to key NPCs (VIP flag) */
+static atomic_int g_reconcile = 0; /* set on every user toggle: restore the last tracked object NOW */
+
+typedef struct {
+    uint64_t addr;   /* 0 = nothing tracked (yet, or after an object switch) */
+    uint32_t orig;   /* value observed before the engine first wrote */
+    int have_orig;
+    int fresh;        /* the value seen now is a real value that replaced our write */
+} saved_t;
+static saved_t g_saved[N_BUILTIN]; /* only health/breath/ship restore; money keeps a count only */
+
+typedef struct {
+    int state;       /* 0 idle, 1 active, -1 NPC skip */
+    uint64_t addr;
+    uint32_t orig;
+    int have_orig;
+} target_t;
+static target_t g_vip[8];
+static int g_nvip = 0;
+static uint64_t g_off_since = 0, g_obj_moves = 0, g_npc_skips = 0;
+
+static void health_issue(const char *id, const char *why, uint32_t cur, uint64_t obj);
 
 /* ---------------- runtime-added relative stores (AC4_CHEATS_FILE) ----------------
  * Lines:  PROF <hexoff> <hexval> | SHIP <hexoff> <hexval> | PLR <hexoff> <hexval>
  */
 
-typedef struct { char kind[8]; uint32_t off, val; uint64_t n_apply, n_fail; } relstore_t;
+typedef struct { char kind[8]; uint32_t off, val; uint64_t n_apply, n_fail, n_skipped; } relstore_t;
 static relstore_t g_rel[64];
 static int g_nrel = 0;
 
@@ -217,7 +268,7 @@ typedef struct {
     int enabled;
     uint32_t prog[MAX_PROG];
     int prog_len;
-    uint64_t n_apply, n_fail;
+    uint64_t n_apply, n_fail, n_skipped;
     char last_err[80];
 } extra_t;
 static extra_t g_extra[32];
@@ -278,6 +329,12 @@ static int apply_extra(extra_t *e) {
     uint64_t regs[16] = {0};
     const uint32_t *w = e->prog;
     int n = e->prog_len, i = 0;
+    /* Extras are health/resource writes too: like the built-ins they only run
+     * while immortality is ON, so OFF really restores stock damage values. */
+    if (!atomic_load_explicit(&g_enabled, memory_order_relaxed)) {
+        e->n_skipped++;
+        return 0;
+    }
     while (i < n) {
         int op, reg, width, base, is_add;
         int64_t imm;
@@ -435,6 +492,88 @@ static uint64_t now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)(ts.tv_nsec / 1000000ull);
 }
 
+static void health_issue(const char *id, const char *why, uint32_t cur, uint64_t obj) {
+    if (!g_log) return;
+    static uint64_t last_ms[N_BUILTIN], n_drop[N_BUILTIN];
+    int i = -1;
+    for (int k = 0; k < N_BUILTIN; k++) if (!strcmp(BUILTINS[k].id, id)) i = k;
+    if (i >= 0) {
+        uint64_t now = now_ms();
+        if (now - last_ms[i] < 5000ull) { n_drop[i]++; return; }
+        if (n_drop[i]) dlog("health_issue: %s %s (x%llu suppressed)", id, why, (unsigned long long)n_drop[i]);
+        n_drop[i] = 0;
+        last_ms[i] = now;
+    }
+    dlog("health_issue: %s %s cur=0x%08x obj=0x%llx", id, why, cur, (unsigned long long)obj);
+}
+
+static void log_mode(void) {
+    dlog("mode: immortality=%s npcs=%s", atomic_load_explicit(&g_enabled, memory_order_relaxed) ? "ON" : "OFF",
+         atomic_load_explicit(&g_npcs, memory_order_relaxed) ? "ON" : "OFF");
+}
+
+/* A chain resolved: after an object switch nothing may be restored on it.
+ * A value that ALREADY equals the cheat constant (e.g. 1.0 breath, which is a
+ * natural full value) is not recorded as "original": if the user switches OFF
+ * on such an object there is no earlier state we actually saw. */
+static void track_object(saved_t *s, uint64_t obj, uint32_t cur, int idx, int on) {
+    if (s->addr == obj) {
+        /* Same object and a value that is not the cheat constant while the engine
+         * was ON means a hit landed between two ticks: the fresh value is the
+         * health the player should keep, so it becomes what OFF restores. */
+        if (on && cur != BUILTINS[idx].value && !s->fresh) {
+            /* A hit landed between two ticks. That value is what the player
+             * really has, so it becomes what OFF restores. Later ticks held it
+             * back (cur == value), which must not overwrite this snapshot. */
+            s->orig = cur;
+            s->have_orig = 1;
+            s->fresh = 1;
+        }
+        return;
+    }
+    s->addr = obj;
+    s->orig = cur;
+    /* an untouched full value is indistinguishable from our own write */
+    s->have_orig = (cur != BUILTINS[idx].value);
+    s->fresh = 0;
+    g_obj_moves++;
+}
+
+/* Write back the original value on an object that was frozen at OFF time. */
+static void restore(saved_t *s, const char *id, int idx) {
+    if (!s->addr || !s->have_orig) return;
+    uint32_t v = s->orig;
+    if (BUILTINS[idx].sane(v) && mem_write(s->addr + BUILTINS[idx].store_off, &v, 4) == 0) {
+        dlog("restore: %s -> 0x%08x (original) @0x%llx", id, v, (unsigned long long)s->addr);
+        s->have_orig = 0;
+        s->fresh = 0;
+    } else {
+        dlog("restore: %s failed @0x%llx", id, (unsigned long long)s->addr);
+    }
+}
+
+static void vip_reset(void) {
+    for (int i = 0; i < g_nvip; i++) g_vip[i].state = 0;
+    g_nvip = 0;
+}
+
+/* Skip only key NPCs: object has the VIP bit; Edward (VIP=0) stays immortal. */
+static int vip_skip(uint64_t obj) {
+    if (!atomic_load_explicit(&g_npcs, memory_order_relaxed)) return 0;
+    uint32_t flags = 0;
+    if (mem_read(obj + 0x88, &flags, 4) || !(flags & PLAYER_VIP_MASK)) return 0;
+    for (int i = 0; i < g_nvip; i++) if (g_vip[i].addr == obj && g_vip[i].state) return 1;
+    if (g_nvip < (int)(sizeof(g_vip) / sizeof(g_vip[0]))) {
+        target_t *t = &g_vip[g_nvip++];
+        memset(t, 0, sizeof(*t));
+        t->addr = obj;
+        t->state = 1;
+        g_npc_skips++;
+        dlog("npc: key NPC protected from immortality @0x%llx flags=0x%08x", (unsigned long long)obj, flags);
+    }
+    return 1;
+}
+
 static void *worker(void *arg) {
     (void)arg;
     load_cheats_file();
@@ -467,22 +606,60 @@ static void *worker(void *arg) {
     while (g_run) {
         nanosleep(&tick, NULL);
 
+        int on = atomic_load_explicit(&g_enabled, memory_order_relaxed) != 0;
+        int reconcile = atomic_exchange_explicit(&g_reconcile, 0, memory_order_relaxed) != 0;
+        if (!on && !g_off_since) g_off_since = now_ms();
+
         for (int i = 0; i < N_BUILTIN; i++) {
             const cheat_t *c = &BUILTINS[i];
+            int is_money = (i == IDX_MONEY);
+            saved_t *s = &g_saved[i];
             uint64_t obj = 0;
-            if (walk(g_module_base + c->root, c->hops, c->nhops, &obj)) continue;
+            if (walk(g_module_base + c->root, c->hops, c->nhops, &obj)) {
+                if (!is_money) health_issue(c->id, "chain walk failed", 0, 0);
+                continue;
+            }
             uint32_t cur = 0;
             if (mem_read(obj + c->store_off, &cur, 4)) continue;
-            if (!c->sane(cur)) continue;
-            if (i == 0) g_resolved_player = obj;
-            else if (i == 2) g_resolved_ship = obj;
-            else if (i == 3) g_resolved_moneyobj = obj;
+            if (i == 0) {
+                g_resolved_player = obj;
+                if (vip_skip(obj)) {
+                    if (s->addr && s->have_orig) restore(s, c->id, i);
+                    s->addr = 0;
+                    continue;
+                }
+            }
+            if (!c->sane(cur)) {
+                if (!is_money) health_issue(c->id, "value failed sanity", cur, obj);
+                continue;
+            }
+            if (i == IDX_SHIP) g_resolved_ship = obj;
+            else if (i == IDX_MONEY) g_resolved_moneyobj = obj;
+            if (!is_money) track_object(s, obj, cur, i, on);
+            if (!on) {
+                if (!is_money && (reconcile || s->have_orig)) restore(s, c->id, i);
+                continue;
+            }
             if (cur == c->value) continue;
+            uint64_t at = obj + c->store_off;
+            /* Health/breath/ship are only written on an object whose value we have
+             * seen (never blind-write a freshly spawned object). Money keeps the
+             * original always-on behaviour: it has no switch and no restore. */
+            if (!is_money && !s->have_orig && s->addr == obj) {
+                health_issue(c->id, "original value not seen yet; not writing", cur, obj);
+                continue;
+            }
+            if (!is_money && s->addr != obj) {
+                health_issue(c->id, "object switch while ON; not writing", cur, obj);
+                s->addr = 0;
+                continue;
+            }
             uint32_t v = c->value;
-            if (mem_write(obj + c->store_off, &v, 4) == 0) g_apply_cnt[i]++;
+            if (mem_write(at, &v, 4) == 0) g_apply_cnt[i]++;
+            else if (!is_money) health_issue(c->id, "write failed", cur, obj);
         }
 
-        /* Relative stores (AC4_CHEATS_FILE) */
+        /* Relative stores (AC4_CHEATS_FILE): same switch semantics. */
         for (int i = 0; i < g_nrel; i++) {
             relstore_t *r = &g_rel[i];
             uint64_t obj = 0;
@@ -490,6 +667,7 @@ static void *worker(void *arg) {
             else if (!strcmp(r->kind, "SHIP")) obj = g_resolved_ship;
             else if (!strcmp(r->kind, "PLR")) obj = g_resolved_player;
             if (!obj) continue;
+            if (!on) { r->n_skipped++; continue; }
             uint32_t v = r->val;
             if (mem_write(obj + r->off, &v, 4) == 0) r->n_apply++; else r->n_fail++;
         }
@@ -507,11 +685,15 @@ static void *worker(void *arg) {
 
         if (now - last_status >= 30000ull) {
             last_status = now;
-            dlog("status: hp=%llu air=%llu ship=%llu money=%llu (plr=0x%llx ship=0x%llx prof=0x%llx)",
+            dlog("status: immortality=%s npcs=%s hp=%llu air=%llu ship=%llu money=%llu "
+                 "(plr=0x%llx ship=0x%llx prof=0x%llx npc=%d objmoves=%llu)",
+                 on ? "ON" : "OFF",
+                 atomic_load_explicit(&g_npcs, memory_order_relaxed) ? "ON" : "OFF",
                  (unsigned long long)g_apply_cnt[0], (unsigned long long)g_apply_cnt[1],
                  (unsigned long long)g_apply_cnt[2], (unsigned long long)g_apply_cnt[3],
                  (unsigned long long)g_resolved_player, (unsigned long long)g_resolved_ship,
-                 (unsigned long long)g_resolved_moneyobj);
+                 (unsigned long long)g_resolved_moneyobj, g_npc_skips,
+                 (unsigned long long)g_obj_moves);
         }
     }
     return NULL;
@@ -535,7 +717,8 @@ Java_org_nxnative_android_Ac4Cheats_nativeArm(JNIEnv *env, jclass cls, jstring j
             time_t t = time(NULL);
             char buf[64];
             strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", localtime(&t));
-            dlog("=== libac4cheats v1.3.0 armed %s (pid %d) ===", buf, (int)getpid());
+            dlog("=== libac4cheats v1.5.0 armed %s (pid %d) ===", buf, (int)getpid());
+            log_mode();
         }
         g_run = 1;
         if (pthread_create(&g_thr, NULL, worker, NULL) != 0) {
@@ -543,7 +726,31 @@ Java_org_nxnative_android_Ac4Cheats_nativeArm(JNIEnv *env, jclass cls, jstring j
             return (*env)->NewStringUTF(env, "failed to start worker");
         }
     }
-    return (*env)->NewStringUTF(env, "armed; permanent cheats active (no menu)");
+    return (*env)->NewStringUTF(env, "armed; immortality switch (default ON)");
+}
+
+/*
+ * Live immortality switch. Atomic flag + reconcile request; the worker applies
+ * it on its next 100 ms tick and writes back the original health values when
+ * switching OFF. Safe from the UI thread, any time, without a restart.
+ */
+JNIEXPORT jboolean JNICALL
+Java_org_nxnative_android_Ac4Cheats_nativeSetEnabled(JNIEnv *env, jclass cls, jboolean on) {
+    (void)env; (void)cls;
+    atomic_store_explicit(&g_enabled, on ? 1 : 0, memory_order_relaxed);
+    atomic_store_explicit(&g_reconcile, 1, memory_order_relaxed);
+    if (g_log) dlog("toggle: immortality requested %s", on ? "ON" : "OFF");
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_org_nxnative_android_Ac4Cheats_nativeSetNpcs(JNIEnv *env, jclass cls, jboolean on) {
+    (void)env; (void)cls;
+    atomic_store_explicit(&g_npcs, on ? 1 : 0, memory_order_relaxed);
+    if (!on) vip_reset();
+    atomic_store_explicit(&g_reconcile, 1, memory_order_relaxed);
+    if (g_log) dlog("toggle: key-NPC protection requested %s", on ? "ON" : "OFF");
+    return JNI_TRUE;
 }
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {

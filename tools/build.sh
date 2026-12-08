@@ -80,9 +80,10 @@ echo "== 2. decode original.apk (smali only; resources/assets untouched)"
 grep -q "Ac4Mods" work/smali/org/nxnative/android/Gamepad.smali 2>/dev/null \
   && { echo "ERROR: work/ already patched — start from a fresh decode"; exit 1; }
 
-echo "== 3. apply the asserted smali patches (v1.3.0 base + v1.4.0 data manager)"
+echo "== 3. apply the asserted smali patches (v1.3.0 base + v1.4.0 data manager + v1.5.0 immortality)"
 AC4_SMALI_DIR=work/smali/org/nxnative/android python3 patches/patch_smali3.py
 AC4_SMALI_DIR=work/smali/org/nxnative/android python3 patches/patch_data.py
+AC4_SMALI_DIR=work/smali/org/nxnative/android python3 patches/patch_immortality.py
 
 echo "== 4. compile + dex the new classes"
 javac -source 1.8 -target 1.8 -parameters -nowarn -classpath "$ANDROID_JAR" \

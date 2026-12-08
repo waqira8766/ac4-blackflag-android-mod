@@ -166,12 +166,6 @@ public final class Ac4Mods {
             try { Diag.log(c, "[Perf] applyEnv failed: " + t + "\n"); } catch (Throwable ignored) { }
         }
         applyDriverProfile(c);
-        // Apply any save data staged by the Data Manager before the engine mounts saves.
-        try {
-            DataManager.applyPendingSaves(c);
-        } catch (Throwable t) {
-            try { Diag.log(c, "[Data] pending save apply failed: " + t + "\n"); } catch (Throwable ignored) { }
-        }
         Ac4Cheats.arm(c);
     }
 
@@ -354,6 +348,66 @@ public final class Ac4Mods {
                     .setNegativeButton(ru(c) ? "\u041e\u0442\u043c\u0435\u043d\u0430" : "Cancel", null)
                     .show();
         } catch (Throwable ignored) { }
+    }
+
+    /* ---------------- immortality (live switch) ---------------- */
+
+    /**
+     * Menu action for the "Immortality" row. Toggles the native engine live and shows a
+     * short explanation, because OFF and ON are used for different things (story fights
+     * vs. free-roaming). Every call is wrapped: a dialog failure can never crash the menu.
+     */
+    static void chooseImmortality(final Gamepad g) {
+        try {
+            final Context c = g.getContext();
+            final boolean on = Ac4Cheats.toggle(c);
+            new AlertDialog.Builder(c)
+                    .setTitle((ru(c) ? "\u0411\u0435\u0441\u0441\u043c\u0435\u0440\u0442\u0438\u0435: " : "Immortality: ")
+                            + (on ? "ON" : "OFF"))
+                    .setMessage(on
+                            ? (ru(c) ? "\u0417\u0434\u043e\u0440\u043e\u0432\u044c\u0435, \u0434\u044b\u0445\u0430\u043d\u0438\u0435 \u0438 \u043a\u043e\u0440\u0430\u0431\u043b\u044c \u0441\u043d\u043e\u0432\u0430 \u043d\u0435\u0443\u044f\u0437\u0432\u0438\u043c\u044b. \u0412\u043a\u043b\u044e\u0447\u0430\u0435\u0442\u0441\u044f \u043c\u0433\u043d\u043e\u0432\u0435\u043d\u043d\u043e."
+                                    : "Health, breath and the Jackdaw are immortal again. Applied instantly.")
+                            : (ru(c) ? "\u041e\u0431\u044b\u0447\u043d\u044b\u0435 \u043f\u043e\u0432\u0440\u0435\u0436\u0434\u0435\u043d\u0438\u044f, \u0437\u0434\u043e\u0440\u043e\u0432\u044c\u0435 \u0438 \u0441\u043a\u0440\u0438\u043f\u0442\u044b \u043c\u0438\u0441\u0441\u0438\u0439 \u0441\u043d\u043e\u0432\u0430 \u0440\u0430\u0431\u043e\u0442\u0430\u044e\u0442 \u043a\u0430\u043a \u0432 \u043e\u0440\u0438\u0433\u0438\u043d\u0430\u043b\u0435. \u0412\u044b\u043a\u043b\u044e\u0447\u0430\u0435\u0442\u0441\u044f \u043c\u0433\u043d\u043e\u0432\u0435\u043d\u043d\u043e."
+                                    : "Normal damage, health and scripted mission behavior are back. Applied instantly."))
+                    .setPositiveButton("OK", null)
+                    .setNeutralButton(ru(c) ? "\u041a\u043b\u044e\u0447\u0435\u0432\u044b\u0435 \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u0436\u0438" : "Key NPCs",
+                            new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface d, int w) {
+                                    d.dismiss();
+                                    chooseNpcImmortality(g);
+                                }
+                            })
+                    .show();
+        } catch (Throwable t) {
+            toast(g, Ac4Cheats.valueLabel(g.getContext()));
+        }
+        g.invalidate();
+    }
+
+    /**
+     * Optional aid for scripted ship fights (e.g. Roberts' fleet, where a target ship must
+     * survive while the others sink): key NPCs are no longer kept at full health by the
+     * engine, while Edward stays immortal. Off by default.
+     */
+    static void chooseNpcImmortality(final Gamepad g) {
+        try {
+            final Context c = g.getContext();
+            boolean on = !Ac4Cheats.npcsOn(c);
+            prefs(c).edit().putBoolean(Ac4Cheats.PREF_NPC_IMMORTALITY, on).apply();
+            Ac4Cheats.setNpcs(c, on);
+            new AlertDialog.Builder(c)
+                    .setTitle(ru(c) ? "\u041a\u043b\u044e\u0447\u0435\u0432\u044b\u0435 \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u0436\u0438: " : "Key NPCs: "
+                            + (on ? "ON" : "OFF"))
+                    .setMessage(on
+                            ? (ru(c) ? "\u042d\u0434\u0432\u0430\u0440\u0434 \u043e\u0441\u0442\u0430\u0451\u0442\u0441\u044f \u0431\u0435\u0441\u0441\u043c\u0435\u0440\u0442\u043d\u044b\u043c, \u0430 \u0446\u0435\u043b\u0438 \u0441\u043a\u0440\u0438\u043f\u0442\u043e\u0432\u044b\u0445 \u0441\u0440\u0430\u0436\u0435\u043d\u0438\u0439 \u0441\u043d\u043e\u0432\u0430 \u043f\u043e\u043b\u0443\u0447\u0430\u044e\u0442 \u0443\u0440\u043e\u043d. \u041f\u0440\u0438\u043c\u0435\u043d\u044f\u0435\u0442\u0441\u044f \u0441\u0440\u0430\u0437\u0443."
+                                    : "Edward stays immortal; targets of scripted fights take damage again. Applied instantly.")
+                            : (ru(c) ? "\u0412\u0441\u0435 \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u0436\u0438 \u0441\u043d\u043e\u0432\u0430 \u043f\u043e\u0434 \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u0435\u043c \u0431\u0435\u0441\u0441\u043c\u0435\u0440\u0442\u0438\u044f."
+                                    : "All characters are affected by immortality again."))
+                    .setPositiveButton("OK", null)
+                    .show();
+        } catch (Throwable ignored) { }
+        g.invalidate();
     }
 
     /* ---------------- import / export data manager ---------------- */

@@ -2178,7 +2178,7 @@ public final class DataManager {
                 if (ok) {
                     pending.delete();
                     deleteTree(root);
-                    pruneOldSaves(saves);
+                    pruneOldSaves(saves, stamp);
                     log(c, "[Data] staged save data applied");
                 } else {
                     log(c, "[Data] staged save data kept for another retry");
@@ -2189,7 +2189,7 @@ public final class DataManager {
         }
     }
 
-    private static void pruneOldSaves(File saves) {
+    private static void pruneOldSaves(File saves, String stamp) {
         File[] list = saves.listFiles();
         if (list == null) return;
         List<File> old = new ArrayList<>();
@@ -2197,10 +2197,17 @@ public final class DataManager {
             if (f.isDirectory() && f.getName().startsWith(".")
                     && f.getName().contains(".before-import-")) old.add(f);
         }
+        // Two snapshots are kept for rollback. A snapshot from an older stamp on device may
+        // share the modification time of the one just created, so file names (either order)
+        // are the final tie-breaker: the snapshot of THIS import can never displace the
+        // previous one.
         for (int i = 1; i < old.size(); i++) {
             File x = old.get(i);
             int j = i - 1;
-            while (j >= 0 && old.get(j).lastModified() < x.lastModified()) {
+            while (j >= 0 && (old.get(j).lastModified() < x.lastModified()
+                    || (old.get(j).lastModified() == x.lastModified()
+                        && (stamp == null ? old.get(j).getName().compareTo(x.getName()) < 0
+                                          : old.get(j).getName().contains("-" + stamp))))) {
                 old.set(j + 1, old.get(j));
                 j--;
             }
